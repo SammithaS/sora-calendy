@@ -182,12 +182,55 @@ declare global {
 
 export const isDesktopApp = () => typeof window !== 'undefined' && !!window.soraDesktop;
 
+/** Shared client ID set by the admin on the server (api/google-client.ts); loaded at startup. */
+let serverClientId = '';
+
 export function configuredWebGoogleClientId(): string {
-  return isDesktopApp() ? '' : (import.meta.env?.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+  if (isDesktopApp()) return '';
+  return serverClientId || (import.meta.env?.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+}
+
+/** Fetch the admin-configured client ID. Silently keeps the build-time value when no server is available (local dev, desktop). */
+export async function loadSharedGoogleClientId(fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<string> {
+  if (isDesktopApp()) return '';
+  try {
+    const res = await fetchFn('/api/google-client', { cache: 'no-store' });
+    const body = res.ok ? await res.json() : null;
+    serverClientId = typeof body?.clientId === 'string' ? body.clientId : '';
+  } catch {
+    serverClientId = '';
+  }
+  return configuredWebGoogleClientId();
+}
+
+export type AdminAction = { action: 'status' } | { action: 'set'; clientId: string } | { action: 'remove' };
+
+/** Setup call for the shared client ID: check whether one is set, add one, or remove it. Never returns the ID. */
+export async function adminGoogleClient(req: AdminAction, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<{ configured: boolean }> {
+  let res: Response;
+  try {
+    res = await fetchFn('/api/google-client', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+  } catch {
+    throw new Error('Could not reach the server.');
+  }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error('Admin setup needs the hosted site (the server part isn’t running here).');
+  if (!res.ok) throw new Error(body.error ?? `Server returned ${res.status}.`);
+  return { configured: Boolean(body.configured) };
+}
+
+export function allowsLocalGoogleClientOverride(): boolean {
+  return isDesktopApp() || (typeof window !== 'undefined'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location?.hostname));
 }
 
 export function googleClientIdFor(override: string): string {
-  return override.trim() || configuredWebGoogleClientId();
+  const local = allowsLocalGoogleClientOverride() ? override.trim() : '';
+  return local || configuredWebGoogleClientId();
 }
 
 /** Desktop app: sign in through the system browser (loopback redirect), handled by the Electron main process. */

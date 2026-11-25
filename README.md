@@ -41,12 +41,24 @@ Open http://localhost:5173. The app starts in **sample mode**, with a seeded wee
 ## Live mode (Google Calendar)
 
 1. In Google Cloud Console, create a project and enable the **Google Calendar API**. In Google Auth Platform, set the audience to **External**, keep publishing status at **Testing**, add your account as a test user, and add the `https://www.googleapis.com/auth/calendar.events` scope under **Data Access**.
-2. For the browser, create a **Web application** OAuth client. Add `http://localhost`, the exact local origin you use (such as `http://localhost:4174`), and your hosted origin under **Authorized JavaScript origins**. Set `VITE_GOOGLE_CLIENT_ID` to its public client ID in `.env.local` or Vercel before building. You can also enter the client ID in **Settings** as a local override. For Windows, create a separate **Desktop app** OAuth client and paste its ID and secret into **Settings**.
-3. Click **Connect Google Calendar** in the toolbar and approve access in Google’s prompt. With a configured web client ID, testers can use this button without entering OAuth details. Electron opens your system browser and receives the OAuth callback on a loopback address using PKCE.
+2. For the browser, create a **Web application** OAuth client. Add `http://localhost`, the exact local origin you use (such as `http://localhost:4174`), and your hosted origin under **Authorized JavaScript origins**. On the live site, the admin opens **Settings → Admin setup** and pastes the client ID (see *Admin setup on Vercel* below). No redeploy is needed. Local previews also accept an OAuth ID in **Settings** or `VITE_GOOGLE_CLIENT_ID` in `.env.local`. For Windows, create a separate **Desktop app** OAuth client and paste its ID and secret into **Settings**.
+3. Testers open the live site, click **Connect Google Calendar**, and approve access in Google’s prompt. They never enter an ID. While the Google Cloud app is in **Testing**, only accounts listed under **Test users** (up to 100) can sign in; others see Google’s “access blocked” page. Electron opens your system browser and receives the OAuth callback on a loopback address using PKCE.
 
 The app requests the `calendar.events` scope and calls Calendar API v3 directly from the browser. On the first connection it does a full sync (30 days back, 90 ahead). After that it does incremental syncs with a sync token every 90 seconds and whenever the window regains focus, and falls back to a full sync on 410. Each write goes to Google first, and the local copy is replaced with Google's version. A rejected write shows as **failed** and the local copy is left untouched.
 
 Live mode syncs your primary calendar. The week grid shows all-day entries above timed events and excludes them from meeting hours and availability calculations. Move all-day entries in Google Calendar. To invite people, enter comma-separated addresses in the new meeting's preview and click **Confirm & send invites**. Google Calendar sends the invitations. Undo sends the cancellation. Desktop refresh tokens issued while the OAuth app is in Testing expire after seven days. Reconnect in Settings when that happens.
+
+### Admin setup on Vercel
+
+The shared client ID is stored on the server (`api/google-client.ts`):
+
+1. In Vercel → Project → Settings → Environment Variables, set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (the same Redis the push feature uses), then redeploy once.
+2. On the live site: **Settings → Admin setup** → paste the Web client ID → **Save client ID**. Test users can sign in right away.
+3. After saving, the popup only says **Google client ID is set**. Nobody can view or edit the ID. To change it, click **Remove client ID**, then add the new one.
+
+Notes:
+- **No password protects this screen.** Any visitor who opens Admin setup can remove the ID, or remove it and add a different one. That's fine for a prototype; add a password or Vercel's deployment protection before sharing widely.
+- A Google client ID is public by design: each tester's browser sends it to Google to sign in. Hiding it in the setup screen is cosmetic.
 
 ### Google Calendar push on Vercel
 

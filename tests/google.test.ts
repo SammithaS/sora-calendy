@@ -25,11 +25,16 @@ it('uses an app-wide web client ID and starts Google consent only on an interact
   const start = vi.fn(({ client_id, callback }: { client_id: string; callback: (reply: unknown) => void }) => ({
     requestAccessToken: () => callback({ access_token: `token-for-${client_id}`, expires_in: '3600', scope: CALENDAR_SCOPE }),
   }));
-  vi.stubGlobal('window', { google: { accounts: { oauth2: { initTokenClient: start, revoke: vi.fn() } } } });
+  vi.stubGlobal('window', {
+    location: { hostname: 'localhost' },
+    google: { accounts: { oauth2: { initTokenClient: start, revoke: vi.fn() } } },
+  });
   try {
     const id = googleClientIdFor('');
     expect(id).toBe('prototype.apps.googleusercontent.com');
     expect(googleClientIdFor(' override ')).toBe('override');
+    vi.stubGlobal('window', { ...window, location: { hostname: 'sora-calendy.vercel.app' } });
+    expect(googleClientIdFor('override')).toBe(id);
     const browser = gisTokenProvider(id);
     await expect(browser(false)).rejects.toThrow('Reconnect Google Calendar');
     expect(start).not.toHaveBeenCalled();

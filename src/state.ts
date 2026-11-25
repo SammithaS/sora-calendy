@@ -5,7 +5,7 @@ import { Assistant } from './lib/ai/assistant';
 import { seedWeek } from './lib/seed';
 import { dateKey } from './lib/time';
 import { loadState, saveState } from './lib/persistence';
-import { GoogleAdapter, gisTokenProvider, desktopTokenProvider, googleClientIdFor, isDesktopApp, prepareGoogleSignIn } from './lib/adapters/google';
+import { GoogleAdapter, allowsLocalGoogleClientOverride, gisTokenProvider, desktopTokenProvider, googleClientIdFor, isDesktopApp, loadSharedGoogleClientId, prepareGoogleSignIn } from './lib/adapters/google';
 import { SampleAdapter } from './lib/adapters/sample';
 import { startGooglePush, type GooglePushStatus } from './lib/adapters/google-push';
 
@@ -46,6 +46,7 @@ export async function boot() {
     store.set({ prefs: { ...DEFAULT_PREFS, ...saved.prefs, weights: { ...DEFAULT_PREFS.weights, ...saved.prefs?.weights } } });
   }
   const today = dateKey(new Date(), store.state.prefs.timezone);
+  await loadSharedGoogleClientId();
   const googleClientId = googleClientIdFor(store.state.prefs.googleClientId);
   prepareGoogleSignIn(googleClientId);
   if (store.state.prefs.mode === 'live' && googleClientId) {
@@ -107,7 +108,9 @@ async function syncGoogle(ad: GoogleAdapter) {
 export async function connectGoogle(syncToken: string | null = null, interactive = true) {
   const { googleClientId: override, googleClientSecret, timezone } = store.state.prefs;
   const googleClientId = googleClientIdFor(override);
-  if (!googleClientId) throw new Error('Add a Google OAuth client ID in Settings first.');
+  if (!googleClientId) throw new Error(allowsLocalGoogleClientOverride()
+    ? 'Add a Google OAuth client ID in Settings first.'
+    : 'An admin needs to set up Google Calendar sign-in for this site.');
   let getPushToken: (() => Promise<string>) | undefined;
   let getToken: () => Promise<string>;
   if (isDesktopApp()) {
