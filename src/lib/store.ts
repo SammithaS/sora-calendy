@@ -6,6 +6,7 @@ import { DEFAULT_TZ } from './time';
 import type { CalendarAdapter } from './adapters/adapter';
 import { SampleAdapter } from './adapters/sample';
 import { parseGuestEmails } from './calendar/guest-emails';
+import { meetingBudgetWeeks, MeetingBudgetConfirmation, weekMeetingHours } from './calendar/meeting-hours';
 
 export const DEFAULT_PREFS: Prefs = {
   timezone: DEFAULT_TZ,
@@ -101,16 +102,19 @@ export class Store {
     this.set({ proposals: { ...this.state.proposals, [id]: { ...p, ...patch } } });
   }
 
+  private applying = false;
+
   /**
    * Apply a proposal (optionally only some items). Called from the Confirm
    * button only. Writes go to the adapter first; on any failure, everything
    * already written in this batch is rolled back and the failure is shown.
    */
-  async applyProposal(id: string, itemIndexes?: number[], guestList = ''): Promise<Change | null> {
+  async applyProposal(id: string, itemIndexes?: number[], guestList = '', budgetApproval?: string): Promise<Change | null> {
     const p = this.state.proposals[id];
     if (!p || p.status !== 'pending') return null;
     const items = p.items.filter((_, i) => !itemIndexes || itemIndexes.includes(i));
     if (items.length === 0) return null;
+    if (this.applying) throw new Error('Wait for the current calendar change to finish.');
     if (items.length > MAX_BATCH) throw new Error(`A batch is limited to ${MAX_BATCH} changes.`);
     const { emails, invalid } = parseGuestEmails(guestList);
     if (invalid.length) throw new Error('Enter valid email addresses separated by commas.');
@@ -125,7 +129,24 @@ export class Store {
       } : it.after!,
       ...(emails.length && this.adapter.name === 'google' ? { notifyGuests: true } : {}),
     }));
+    const weeks = meetingBudgetWeeks(items, this.tz);
+    if (weeks.length) {
+      const projected = new Map(this.active().map((event) => [event.id, event]));
+      for (const { before, after } of ops) {
+        if (before) projected.delete(before.id);
+        if (after) projected.set(after.id, after);
+      }
+      const events = [...projected.values()];
+      const limit = this.state.prefs.meetingBudgetHours;
+      const over = weeks.map((monday) => ({ monday, hours: weekMeetingHours(events, monday, this.state.prefs), limit }))
+        .filter((week) => week.hours > limit);
+      if (over.length) {
+        const confirmation = new MeetingBudgetConfirmation(over);
+        if (budgetApproval !== confirmation.approval) throw confirmation;
+      }
+    }
     const written: Change['ops'] = [];
+    this.applying = true;
     try {
       for (const op of ops) {
         const result = await this.adapter.write(op.before, op.after, op);
@@ -144,6 +165,8 @@ export class Store {
       const msg = err instanceof Error ? err.message : String(err);
       this.updateProposal(id, { status: 'failed', error: msg });
       return null;
+    } finally {
+      this.applying = false;
     }
     const change: Change = { id: newId('chg'), at: new Date().toISOString(), label: p.title, ops };
     this.commitOps(ops);

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { Card, Field } from '../lib/ai/reply';
 import type { Proposal } from '../lib/types';
-import { store, useStore } from '../state';
+import { store, syncCalendarWeek, useStore } from '../state';
 import { dateKey, fmtClock, fmtDay, fmtTime, tzAbbrev } from '../lib/time';
 import { fmtHM } from '../lib/calendar/tools';
 import { parseGuestEmails } from '../lib/calendar/guest-emails';
+import { meetingBudgetWeeks, MeetingBudgetConfirmation } from '../lib/calendar/meeting-hours';
 
 const TAG_STYLE: Record<Field['tag'], string> = {
   stated: 'border-[var(--ok)] text-[var(--ok)]',
@@ -83,6 +84,8 @@ export function ProposalCard({ id }: { id: string }) {
   const [checked, setChecked] = useState<boolean[]>(() => p?.items.map(() => true) ?? []);
   const [busy, setBusy] = useState(false);
   const [guestList, setGuestList] = useState('');
+  const [budgetPrompt, setBudgetPrompt] = useState<MeetingBudgetConfirmation | null>(null);
+  const [applyError, setApplyError] = useState('');
   const { emails, invalid } = parseGuestEmails(guestList);
   if (!p) return null;
   const multi = p.items.length > 1;
@@ -92,9 +95,20 @@ export function ProposalCard({ id }: { id: string }) {
   const change = changes.find((c) => c.id === p.changeId);
   const r = p.ripple;
 
-  const apply = async () => {
+  const apply = async (budgetApproval?: string) => {
     setBusy(true);
-    try { await store.applyProposal(p.id, multi ? sel : undefined, canInvite ? guestList : ''); } finally { setBusy(false); }
+    setApplyError('');
+    try {
+      if (prefs.mode === 'live' && !budgetApproval) {
+        const weeks = meetingBudgetWeeks(sel.map((i) => p.items[i]), tz);
+        await Promise.all(weeks.map(syncCalendarWeek));
+      }
+      await store.applyProposal(p.id, multi ? sel : undefined, canInvite ? guestList : '', budgetApproval);
+      setBudgetPrompt(null);
+    } catch (error) {
+      if (error instanceof MeetingBudgetConfirmation) setBudgetPrompt(error);
+      else setApplyError(error instanceof Error ? error.message : 'Couldn’t confirm the calendar change.');
+    } finally { setBusy(false); }
   };
 
   return (
@@ -114,7 +128,10 @@ export function ProposalCard({ id }: { id: string }) {
           return (
             <label key={i} className={`flex gap-2 rounded-[14px] tile px-2.5 py-2 ${multi ? 'cursor-pointer' : ''} ${multi && !checked[i] ? 'opacity-50' : ''}`}>
               {multi && p.status === 'pending' && (
-                <input type="checkbox" className="mt-1" checked={!!checked[i]} onChange={(e) => setChecked((c) => c.map((v, j) => (j === i ? e.target.checked : v)))} />
+                <input type="checkbox" className="mt-1" disabled={busy} checked={!!checked[i]} onChange={(e) => {
+                  setBudgetPrompt(null);
+                  setChecked((c) => c.map((v, j) => (j === i ? e.target.checked : v)));
+                }} />
               )}
               <div className="flex-1 min-w-0">
                 <div className="font-semibold truncate">
@@ -146,7 +163,7 @@ export function ProposalCard({ id }: { id: string }) {
       {canInvite && p.status === 'pending' && (
         <label className="mt-2 flex flex-col gap-1 text-[13px]">
           <span className="font-medium">Guest emails (optional)</span>
-          <input value={guestList} onChange={(event) => setGuestList(event.target.value)}
+          <input value={guestList} onChange={(event) => { setBudgetPrompt(null); setGuestList(event.target.value); }}
             placeholder="alex@example.com, sam@example.com" type="text" autoComplete="off" spellCheck={false}
             disabled={busy} aria-invalid={invalid.length > 0} />
           <span className={invalid.length ? 'text-[var(--bad)]' : 'muted'}>
@@ -168,7 +185,7 @@ export function ProposalCard({ id }: { id: string }) {
             <div className="mt-1.5">
               <div className="flex justify-between text-[11.5px] muted"><span>Meeting budget</span><span>{round1(r.budget.after)} / {r.budget.limit} h that week</span></div>
               <div className="h-1.5 rounded-full bg-[var(--line)] overflow-hidden mt-0.5">
-                <div className={`h-full ${r.budget.over ? 'bg-[var(--bad)]' : 'bg-[var(--ok)]'}`} style={{ width: `${Math.min(100, (r.budget.after / r.budget.limit) * 100)}%` }} />
+                <div className={`h-full ${r.budget.over ? 'bg-[var(--bad)]' : 'bg-[var(--ok)]'}`} style={{ width: `${r.budget.after > 0 ? Math.min(100, (r.budget.after / r.budget.limit) * 100) : 0}%` }} />
               </div>
               {r.budget.over && r.budget.tradeoffs.length > 0 && (
                 <div className="mt-1">Trade-off ideas: {r.budget.tradeoffs.join(', or ')}?</div>
@@ -185,9 +202,26 @@ export function ProposalCard({ id }: { id: string }) {
         </div>
       )}
 
-      {p.status === 'pending' && (
+      {p.status === 'pending' && applyError && <p className="mt-2 text-[13px] text-[var(--bad)]" role="alert">{applyError}</p>}
+      {p.status === 'pending' && budgetPrompt && (
+        <div className="mt-2.5 rounded-md bg-[var(--warn-soft)] p-2.5 text-[13px]">
+          <div role="status">
+            <p className="font-medium">This is over your meeting budget. Add {multi ? 'the selected meetings' : 'this meeting'} anyway?</p>
+            {budgetPrompt.weeks.map(({ monday, hours, limit }) => (
+              <p key={monday} className="mt-1">Week of {fmtDay(monday)} · {hours} hours with these changes · {limit} hour budget</p>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn btn-primary" disabled={busy} onClick={() => void apply(budgetPrompt.approval)}>
+              {busy ? 'Applying…' : canInvite && prefs.mode === 'live' && emails.length ? 'Add anyway & send invites' : 'Add anyway'}
+            </button>
+            <button className="btn" disabled={busy} onClick={() => { setBudgetPrompt(null); setApplyError(''); }}>Go back</button>
+          </div>
+        </div>
+      )}
+      {p.status === 'pending' && !budgetPrompt && (
         <div className="flex gap-2 mt-2.5">
-          <button className={`btn ${isDelete ? 'btn-danger' : 'btn-primary'}`} disabled={busy || (multi && sel.length === 0) || invalid.length > 0} onClick={apply}>
+          <button className={`btn ${isDelete ? 'btn-danger' : 'btn-primary'}`} disabled={busy || (multi && sel.length === 0) || invalid.length > 0} onClick={() => void apply()}>
             {busy ? 'Applying…' : isDelete ? `Delete “${p.items[0].before!.title}, ${fmtDay(dateKey(p.items[0].before!.start, tz)).split(' ')[0]} ${fmtClock(p.items[0].before!.start, tz)}”` : multi ? `Apply ${sel.length} of ${p.items.length}` : canInvite && prefs.mode === 'live' && emails.length ? 'Confirm & send invites' : 'Confirm'}
           </button>
           <button className="btn" disabled={busy} onClick={() => store.updateProposal(p.id, { status: 'dismissed' })}>Dismiss</button>

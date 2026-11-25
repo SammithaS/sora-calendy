@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { store, useStore, reseedSample, connectGoogle, useSampleMode, useGooglePushStatus } from '../state';
 import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, signOutGoogle, isDesktopApp } from '../lib/adapters/google';
-import { fmtDay, dateKey, fmtClock } from '../lib/time';
+import { fmtDay, dateKey, fmtClock, tzAbbrev } from '../lib/time';
 import { GoogleConnectionSettings } from './AdminSetup';
 import { useAgentLog } from '../lib/agent-log';
+import type { Prefs } from '../lib/types';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
@@ -26,6 +27,54 @@ const Row = ({ label, children, hint }: { label: string; children: React.ReactNo
     {hint && <span className="text-[12px] muted">{hint}</span>}
   </label>
 );
+
+type SchedulingPrefs = Pick<Prefs, 'workStart' | 'workEnd' | 'meetingBudgetHours'>;
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const hourLabel = (hour: number) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`;
+
+function SchedulingSettings({ prefs, onSave }: { prefs: SchedulingPrefs & { timezone: string }; onSave: (prefs: SchedulingPrefs) => void }) {
+  const [start, setStart] = useState(prefs.workStart);
+  const [end, setEnd] = useState(prefs.workEnd);
+  const [budget, setBudget] = useState(String(prefs.meetingBudgetHours));
+  const [saved, setSaved] = useState(false);
+  const hours = Number(budget);
+  const valid = end > start && budget.trim() !== '' && Number.isFinite(hours) && hours >= 0;
+  const changed = start !== prefs.workStart || end !== prefs.workEnd || hours !== prefs.meetingBudgetHours;
+
+  return (
+    <section className="mb-4" aria-labelledby="scheduling-settings">
+      <h3 id="scheduling-settings" className="text-[12px] uppercase tracking-wide muted mb-2">Scheduling</h3>
+      <form className="tile p-3" onChange={() => setSaved(false)} onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid || !changed) return;
+        onSave({ workStart: start, workEnd: end, meetingBudgetHours: hours });
+        setSaved(true);
+      }}>
+        <p className="text-[13px] font-medium mb-2">Working hours <span className="muted font-normal">· {tzAbbrev(prefs.timezone)}</span></p>
+        <div className="grid grid-cols-2 gap-2">
+          <Row label="Start time">
+            <select value={start} onChange={(event) => setStart(Number(event.target.value))}>
+              {HOURS.slice(0, -1).map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+            </select>
+          </Row>
+          <Row label="End time">
+            <select value={end} onChange={(event) => setEnd(Number(event.target.value))}>
+              {HOURS.slice(1).map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+            </select>
+          </Row>
+        </div>
+        {end <= start && <p role="alert" className="text-[12px] text-[var(--bad)] mb-3">End time must be after start time.</p>}
+        <Row label="Weekly meeting budget (hours)">
+          <input type="number" min="0" step="any" required value={budget} onChange={(event) => setBudget(event.target.value)} />
+        </Row>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn btn-primary" disabled={!valid || !changed}>Save scheduling preferences</button>
+          {saved && <span role="status" className="text-[12px] text-[var(--ok)]">Saved</span>}
+        </div>
+      </form>
+    </section>
+  );
+}
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { prefs, syncStatus } = useStore();
@@ -70,6 +119,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title="Settings" onClose={onClose}>
+      <SchedulingSettings prefs={prefs} onSave={set} />
       <section className="mb-4">
         <h3 className="text-[12px] uppercase tracking-wide muted mb-2">AI engine</h3>
         <div className="tile px-3 py-2.5 flex items-center gap-2 text-[13px]" role="status">

@@ -10,8 +10,8 @@ export function HealthStrip({ from, onFix }: { from: string; onFix: (f: HealthFl
   const h = useMemo(() => weekHealth(store, from, 7), [state.events, from, state.prefs]); // eslint-disable-line react-hooks/exhaustive-deps
   const hours = useMemo(() => weekMeetingHours(store.active(), from, state.prefs), [state.events, from, state.prefs]); // eslint-disable-line react-hooks/exhaustive-deps
   const limit = state.prefs.meetingBudgetHours;
-  const pct = Math.min(100, (hours / limit) * 100);
   const over = hours > limit;
+  const pct = limit === 0 ? (over ? 100 : 0) : Math.min(100, (hours / limit) * 100);
   const firstWarn = h.flags.findIndex((f) => f.severity === 'warn');
 
   return (

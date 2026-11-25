@@ -10,6 +10,8 @@ import {
   addDaysKey, at, dateKey, durationMin, fmtClock, fmtDay, fmtTime, isWorkday, minutesOfDay, overlaps, weekStart,
 } from '../time';
 import { formatInTimeZone } from 'date-fns-tz';
+import { mergedMinutes, weekMeetingHours } from './meeting-hours';
+export { weekMeetingHours } from './meeting-hours';
 
 // ───────────────────────────── reads ─────────────────────────────
 
@@ -297,26 +299,6 @@ export function dayHealth(events: CalEvent[], date: string, prefs: Prefs): DayHe
     focusMinutes: day.filter((e) => e.kind === 'focus').reduce((s, e) => s + durationMin(e.start, e.end), 0),
     overlaps: overlapsList,
   };
-}
-
-function mergedMinutes(evts: CalEvent[]): number {
-  const iv = evts.map((e) => [new Date(e.start).getTime(), new Date(e.end).getTime()]).sort((a, b) => a[0] - b[0]);
-  let total = 0;
-  let cur: number[] | null = null;
-  for (const x of iv) {
-    if (!cur || x[0] > cur[1]) { if (cur) total += cur[1] - cur[0]; cur = [...x]; }
-    else cur[1] = Math.max(cur[1], x[1]);
-  }
-  if (cur) total += cur[1] - cur[0];
-  return total / 60000;
-}
-
-/** Meeting hours in the Mon–Sun week containing date (user tz). */
-export function weekMeetingHours(events: CalEvent[], date: string, prefs: Prefs): number {
-  const mon = weekStart(date);
-  let h = 0;
-  for (let i = 0; i < 7; i++) h += dayHealth(events, addDaysKey(mon, i), prefs).meetingHours;
-  return Math.round(h * 100) / 100;
 }
 
 export function weekHealth(store: Store, fromDate: string, days = 7): WeekHealth {

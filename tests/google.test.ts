@@ -5,6 +5,7 @@ import { CALENDAR_SCOPE, GoogleAdapter, fromGoogle, gisTokenProvider, googleClie
 import { DEFAULT_PREFS, Store } from '../src/lib/store';
 import { dayHealth, proposeCreate } from '../src/lib/calendar/tools';
 import { weekBounds } from '../src/lib/time';
+import { MeetingBudgetConfirmation } from '../src/lib/calendar/meeting-hours';
 
 type Call = { url: string; init?: RequestInit };
 
@@ -52,6 +53,28 @@ it('uses the client ID the admin added in the app and starts Google consent only
 });
 
 describe('GoogleAdapter', () => {
+  it('requires approval of the current projected budget before writing a new Google meeting', async () => {
+    const start = '2026-11-26T09:30:00Z';
+    const end = '2026-11-26T10:30:00Z';
+    const { fn, calls } = mockFetch([() => ({ status: 200, body: gEvent('srv1', start, end) })]);
+    const store = new Store({ prefs: { ...DEFAULT_PREFS, meetingBudgetHours: 0.5 } },
+      new GoogleAdapter(async () => 'T', 'Asia/Kolkata', fn));
+    const proposal = proposeCreate(store, { title: 'Budget check', start, end }, new Date('2026-11-25T00:00:00Z'));
+    const first = await store.applyProposal(proposal.id).catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(MeetingBudgetConfirmation);
+    expect((first as MeetingBudgetConfirmation).weeks).toEqual([{ monday: '2026-11-23', hours: 1, limit: 0.5 }]);
+    expect(calls).toHaveLength(0);
+    expect(store.state.proposals[proposal.id].status).toBe('pending');
+
+    store.set({ prefs: { ...store.state.prefs, meetingBudgetHours: 0 } });
+    const updated = await store.applyProposal(proposal.id, undefined, '', (first as MeetingBudgetConfirmation).approval)
+      .catch((error: unknown) => error);
+    expect((updated as MeetingBudgetConfirmation).weeks).toEqual([{ monday: '2026-11-23', hours: 1, limit: 0 }]);
+    expect(calls).toHaveLength(0);
+    await expect(store.applyProposal(proposal.id, undefined, '', (updated as MeetingBudgetConfirmation).approval)).resolves.toBeTruthy();
+    expect(calls).toHaveLength(1);
+  });
+
   it('fetches and paginates only the requested local week', async () => {
     const { fn, calls } = mockFetch([
       () => ({ status: 200, body: { items: [gEvent('a', '2026-11-30T08:30:00Z', '2026-11-30T09:00:00Z')], nextPageToken: 'page2' } }),
