@@ -14,7 +14,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The app starts in **sample mode**, with a seeded week generated relative to today. The Vite development server uses `GEMINI_API_KEY` from `.env.local` with Gemini 3.5 Flash-Lite. Set `GEMINI_MODEL` to use a different model. The development server keeps that key out of the browser bundle. In a packaged or hosted build, add your key in **Settings**. Without a Gemini configuration, the app uses the offline engine. A configured Gemini request that fails displays an error.
+Open http://localhost:5173. The app starts in **sample mode**, with a seeded week generated relative to today. Gemini always runs through a server route that holds the key, so browsers never see it. Locally, the Vite dev server reads `GEMINI_API_KEY` (and optional `GEMINI_MODEL`) from `.env.local`. On Vercel, set them as environment variables (see *Gemini on Vercel* below). Settings shows which engine is active; there is no key field. Without a server key, the app uses the offline engine.
 
 | Command | What it does |
 |---|---|
@@ -41,18 +41,25 @@ Open http://localhost:5173. The app starts in **sample mode**, with a seeded wee
 ## Live mode (Google Calendar)
 
 1. In Google Cloud Console, create a project and enable the **Google Calendar API**. In Google Auth Platform, set the audience to **External**, keep publishing status at **Testing**, add your account as a test user, and add the `https://www.googleapis.com/auth/calendar.events` scope under **Data Access**.
-2. For the browser, create a **Web application** OAuth client. Add `http://localhost`, the exact local origin you use (such as `http://localhost:4174`), and your hosted origin under **Authorized JavaScript origins**. On the live site, the admin opens **Settings → Admin setup** and pastes the client ID (see *Admin setup on Vercel* below). No redeploy is needed. Local previews also accept an OAuth ID in **Settings** or `VITE_GOOGLE_CLIENT_ID` in `.env.local`. For Windows, create a separate **Desktop app** OAuth client and paste its ID and secret into **Settings**.
+2. For the browser, create a **Web application** OAuth client. Add `http://localhost`, the exact local origin you use (such as `http://localhost:4174`), and your hosted origin under **Authorized JavaScript origins**. On the live site, the admin opens **Settings → Admin setup** and pastes the client ID (see *Admin setup on Vercel* below). No redeploy is needed. There is no client ID variable in Vercel or `.env.local`; on `localhost`, paste an ID into **Settings** for testing. For Windows, create a separate **Desktop app** OAuth client and paste its ID and secret into **Settings**.
 3. Testers open the live site, click **Connect Google Calendar**, and approve access in Google’s prompt. They never enter an ID. While the Google Cloud app is in **Testing**, only accounts listed under **Test users** (up to 100) can sign in; others see Google’s “access blocked” page. Electron opens your system browser and receives the OAuth callback on a loopback address using PKCE.
 
 The app requests the `calendar.events` scope and calls Calendar API v3 directly from the browser. On the first connection it does a full sync (30 days back, 90 ahead). After that it does incremental syncs with a sync token every 90 seconds and whenever the window regains focus, and falls back to a full sync on 410. Each write goes to Google first, and the local copy is replaced with Google's version. A rejected write shows as **failed** and the local copy is left untouched.
 
 Live mode syncs your primary calendar. The week grid shows all-day entries above timed events and excludes them from meeting hours and availability calculations. Move all-day entries in Google Calendar. To invite people, enter comma-separated addresses in the new meeting's preview and click **Confirm & send invites**. Google Calendar sends the invitations. Undo sends the cancellation. Desktop refresh tokens issued while the OAuth app is in Testing expire after seven days. Reconnect in Settings when that happens.
 
+### Gemini on Vercel
+
+1. In Vercel → Project → Settings → Environment Variables (Production), add `GEMINI_API_KEY` with your Google AI Studio key. Optionally add `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
+2. Redeploy. Settings → AI engine should then show **Gemini · <model> (key kept on the server)**.
+
+`api/gemini.ts` forwards only `generateContent` calls for that model, only from the site's own pages, with a size limit. When Upstash Redis is connected it also limits each address to 30 requests per minute. Keys saved in the old Settings field are wiped from browsers on their next visit.
+
 ### Admin setup on Vercel
 
 The shared client ID is stored on the server (`api/google-client.ts`):
 
-1. In Vercel → Project → Settings → Environment Variables, set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (the same Redis the push feature uses), then redeploy once.
+1. One-time storage setup: in Vercel → Project → **Storage**, connect an **Upstash Redis** database (free tier is fine). This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; redeploy once. No client ID goes into Vercel; it's only added in the app.
 2. On the live site: **Settings → Admin setup** → paste the Web client ID → **Save client ID**. Test users can sign in right away.
 3. After saving, the popup only says **Google client ID is set**. Nobody can view or edit the ID. To change it, click **Remove client ID**, then add the new one.
 

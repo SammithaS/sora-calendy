@@ -16,6 +16,23 @@ export const assistant = new Assistant(store, localGeminiModel ? {
   baseUrl: `${location.origin}/api/local-gemini`,
 } : undefined);
 
+/**
+ * Gemini runs through a server route that holds the API key: Vercel's /api/gemini in production
+ * (GEMINI_API_KEY env var), or the Vite dev proxy with .env.local locally. The browser never has the key.
+ */
+async function loadServerGemini() {
+  if (localGeminiModel) { store.set({ aiModel: localGeminiModel }); return; }
+  try {
+    const res = await fetch('/api/gemini', { cache: 'no-store' });
+    const body = res.ok ? await res.json() : null;
+    const model = typeof body?.model === 'string' ? body.model : '';
+    assistant.setServerGemini(model ? { model, baseUrl: `${location.origin}/api/gemini` } : undefined);
+    store.set({ aiModel: model });
+  } catch {
+    store.set({ aiModel: '' });
+  }
+}
+
 export function useStore() {
   return useSyncExternalStore(store.subscribe, store.getState);
 }
@@ -43,8 +60,10 @@ export function reseedSample(now = new Date()) {
 export async function boot() {
   const saved = await loadState();
   if (saved) {
-    store.set({ prefs: { ...DEFAULT_PREFS, ...saved.prefs, weights: { ...DEFAULT_PREFS.weights, ...saved.prefs?.weights } } });
+    // geminiApiKey is cleared: keys typed into the old Settings field are wiped from this browser.
+    store.set({ prefs: { ...DEFAULT_PREFS, ...saved.prefs, geminiApiKey: '', weights: { ...DEFAULT_PREFS.weights, ...saved.prefs?.weights } } });
   }
+  await loadServerGemini();
   const today = dateKey(new Date(), store.state.prefs.timezone);
   await loadSharedGoogleClientId();
   const googleClientId = googleClientIdFor(store.state.prefs.googleClientId);

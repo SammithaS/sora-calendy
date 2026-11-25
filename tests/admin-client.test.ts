@@ -70,11 +70,20 @@ describe('app side', () => {
     expect(googleClientIdFor('someone-else.apps.googleusercontent.com')).toBe(ID);
   });
 
+  it('has no client ID until the admin adds one, even if a build variable is set', async () => {
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', ID);
+    vi.stubGlobal('window', { location: { hostname: 'sora.example.app' } });
+    const fetchFn = vi.fn(async () => Response.json({ clientId: null })) as unknown as typeof fetch;
+    await loadSharedGoogleClientId(fetchFn);
+    expect(configuredWebGoogleClientId()).toBe('');
+    expect(googleClientIdFor('')).toBe('');
+  });
+
   it('falls back quietly when there is no server (local dev)', async () => {
     vi.stubGlobal('window', { location: { hostname: 'localhost' } });
     const fetchFn = vi.fn(async () => new Response('not found', { status: 404 })) as unknown as typeof fetch;
     await loadSharedGoogleClientId(fetchFn);
-    expect(configuredWebGoogleClientId()).toBe((import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim());
+    expect(configuredWebGoogleClientId()).toBe('');
   });
 
   it('shows server errors in the setup popup', async () => {

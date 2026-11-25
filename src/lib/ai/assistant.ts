@@ -32,6 +32,13 @@ export class Assistant {
 
   constructor(private store: Store, private localGemini?: { model: string; baseUrl: string }) {}
 
+  /** Use Gemini through this site's server route (which holds the key), or turn it off with undefined. */
+  setServerGemini(cfg?: { model: string; baseUrl: string }) {
+    this.localGemini = cfg;
+    this.agent = undefined;
+    this.agentKey = '';
+  }
+
   /** Load the Gemini SDK only when Gemini is configured. */
   private async gemini(): Promise<GeminiAgent | undefined> {
     const { geminiApiKey, geminiModel } = this.store.state.prefs;
@@ -143,7 +150,7 @@ export class Assistant {
     if (event.end > now.toISOString()) return transcriptReply('This meeting is still scheduled or in progress. Try again after it ends.');
     const { googleClientId: override, googleClientSecret, geminiApiKey } = this.store.state.prefs;
     const googleClientId = googleClientIdFor(override);
-    if (!geminiApiKey && !this.localGemini) return transcriptReply('Add a Gemini API key in Settings to summarize meeting transcripts.');
+    if (!geminiApiKey && !this.localGemini) return transcriptReply('Gemini isn’t set up on the server yet, so meeting transcripts can’t be summarized. Ask the admin to add GEMINI_API_KEY in Vercel.');
     try {
       // Request interactive consent directly from the button click before network lookups.
       const approved = authorize ? await googleMeetToken(googleClientId, googleClientSecret, true) : undefined;
@@ -152,7 +159,7 @@ export class Assistant {
       const transcript = await fetchMeetTranscript({ code, start: event.start, end: event.end }, token);
       if (this.store.adapter !== adapter) return transcriptReply('The connected calendar changed. Ask for the transcript again.');
       const agent = await this.gemini();
-      if (!agent) return transcriptReply('Add a Gemini API key in Settings to summarize meeting transcripts.');
+      if (!agent) return transcriptReply('Gemini isn’t set up on the server yet, so meeting transcripts can’t be summarized. Ask the admin to add GEMINI_API_KEY in Vercel.');
       let summary: string;
       try { summary = await agent.summarizeTranscript(transcript.text); }
       catch { return transcriptReply('Gemini could not summarize the transcript. Try again later.'); }

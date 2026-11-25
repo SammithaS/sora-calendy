@@ -1,7 +1,7 @@
 // Live mode can't be exercised against real Google here; these tests check the
 // adapter against mocked Calendar API responses.
 import { describe, expect, it, vi } from 'vitest';
-import { CALENDAR_SCOPE, GoogleAdapter, fromGoogle, gisTokenProvider, googleClientIdFor, signOutGoogle, toGoogle } from '../src/lib/adapters/google';
+import { CALENDAR_SCOPE, GoogleAdapter, fromGoogle, gisTokenProvider, googleClientIdFor, loadSharedGoogleClientId, signOutGoogle, toGoogle } from '../src/lib/adapters/google';
 import { DEFAULT_PREFS, Store } from '../src/lib/store';
 import { dayHealth, proposeCreate } from '../src/lib/calendar/tools';
 
@@ -20,8 +20,8 @@ function mockFetch(responses: ((c: Call) => { status: number; body?: unknown })[
 
 const gEvent = (id: string, start: string, end: string, extra = {}) => ({ id, summary: `Event ${id}`, start: { dateTime: start }, end: { dateTime: end }, organizer: { self: true }, ...extra });
 
-it('uses an app-wide web client ID and starts Google consent only on an interactive request', async () => {
-  vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'prototype.apps.googleusercontent.com');
+it('uses the client ID the admin added in the app and starts Google consent only on an interactive request', async () => {
+  await loadSharedGoogleClientId((async () => Response.json({ clientId: 'prototype.apps.googleusercontent.com' })) as unknown as typeof fetch);
   const start = vi.fn(({ client_id, callback }: { client_id: string; callback: (reply: unknown) => void }) => ({
     requestAccessToken: () => callback({ access_token: `token-for-${client_id}`, expires_in: '3600', scope: CALENDAR_SCOPE }),
   }));

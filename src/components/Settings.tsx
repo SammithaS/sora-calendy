@@ -30,7 +30,7 @@ const Row = ({ label, children, hint }: { label: string; children: React.ReactNo
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { prefs, syncStatus } = useStore();
-  const [key, setKey] = useState(prefs.geminiApiKey);
+  const { aiModel } = useStore();
   const [err, setErr] = useState('');
   const [connecting, setConnecting] = useState(false);
   const appClientId = configuredWebGoogleClientId();
@@ -55,16 +55,17 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     <Modal title="Settings" onClose={onClose}>
       <section className="mb-4">
         <h3 className="text-[12px] uppercase tracking-wide muted mb-2">AI engine</h3>
-        <Row label="Gemini API key" hint={localGeminiModel ? `Leave empty to use the local server's ${localGeminiModel} configuration.` : 'From Google AI Studio. Stored only on this device. Leave empty to use the offline engine.'}>
-          <div className="flex gap-2">
-            <input type="password" className="flex-1" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste your key" autoComplete="off" />
-            <button className="btn" onClick={() => set({ geminiApiKey: key.trim() })}>Save</button>
-            {prefs.geminiApiKey && <button className="btn" onClick={() => { setKey(''); set({ geminiApiKey: '' }); }}>Remove</button>}
-          </div>
-        </Row>
-        <Row label="Model ID" hint={localGeminiModel && !prefs.geminiApiKey ? 'Set GEMINI_MODEL in .env.local to change the local server model.' : undefined}>
-          <input value={localGeminiModel && !prefs.geminiApiKey ? localGeminiModel : prefs.geminiModel} disabled={!!localGeminiModel && !prefs.geminiApiKey} onChange={(e) => set({ geminiModel: e.target.value })} />
-        </Row>
+        <div className="tile px-3 py-2.5 mb-3 flex items-center gap-2 text-[13px]" role="status">
+          <span className={`w-2 h-2 rounded-full ${aiModel ? 'bg-[var(--ok)]' : 'bg-[var(--muted)]'}`} />
+          {aiModel
+            ? <span><span className="font-medium">Gemini · {aiModel}</span> <span className="muted">(key kept on the server)</span></span>
+            : <span><span className="font-medium">Offline engine</span> <span className="muted">— Gemini isn’t set up on the server</span></span>}
+        </div>
+        <p className="text-[12px] muted mb-3">
+          {localGeminiModel
+            ? 'Local development: the key comes from GEMINI_API_KEY in .env.local (GEMINI_MODEL picks the model).'
+            : 'The admin sets GEMINI_API_KEY (and optionally GEMINI_MODEL) in Vercel’s environment variables. The key is never sent to browsers.'}
+        </p>
         <div className="rounded-md bg-[var(--warn-soft)] text-[var(--warn)] px-2.5 py-2 text-[12.5px]">
           Privacy: on the Gemini free tier, Google may use prompts to improve its products. Prompts include event titles, times and attendee first names (never emails or descriptions unless you ask about an invite's agenda). Sample mode avoids sending real data; for real calendars use a paid key.
         </div>
@@ -157,7 +158,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             a.click();
           }}>Export 👎 cases</button>
           <button className="btn btn-danger" onClick={async () => {
-            if (!confirm('Wipe all local data (events, settings, API key, feedback)? This cannot be undone.')) return;
+            if (!confirm('Wipe all local data (events, settings, feedback)? This cannot be undone.')) return;
             signOutGoogle();
             await wipeAll();
             location.reload();

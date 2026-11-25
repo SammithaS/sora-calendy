@@ -29,6 +29,8 @@ export interface StoreState {
   prefs: Prefs;
   highlight: string[];
   syncStatus: string;
+  /** Gemini model the server offers ('' = offline engine). The API key never reaches the browser. */
+  aiModel: string;
 }
 
 export const MAX_BATCH = 20;
@@ -54,6 +56,7 @@ export class Store {
       prefs: { ...DEFAULT_PREFS },
       highlight: [],
       syncStatus: '',
+      aiModel: '',
       ...init,
     };
     this.adapter = adapter ?? new SampleAdapter();

@@ -187,10 +187,11 @@ let serverClientId = '';
 
 export function configuredWebGoogleClientId(): string {
   if (isDesktopApp()) return '';
-  return serverClientId || (import.meta.env?.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+  // Only the ID the admin added in the app (Settings → Admin setup). No build-time or Vercel variable.
+  return serverClientId;
 }
 
-/** Fetch the admin-configured client ID. Silently keeps the build-time value when no server is available (local dev, desktop). */
+/** Fetch the client ID the admin added in the app. Empty when none is set or no server is running (local dev, desktop). */
 export async function loadSharedGoogleClientId(fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<string> {
   if (isDesktopApp()) return '';
   try {

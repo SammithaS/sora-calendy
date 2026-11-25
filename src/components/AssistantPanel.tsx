@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AssistantReply, Card } from '../lib/ai/reply';
-import { assistant, localGeminiModel, store, useStore } from '../state';
+import { assistant, store, useStore } from '../state';
 import { ClarifyCard, DraftCard, InterpretationCard, ProposalCard, SlotsCard } from './Cards';
 import { learnFromPick, proposeCreate, proposeMove } from '../lib/calendar/tools';
 import { dateKey, fmtClock, fmtDay, fmtTime } from '../lib/time';
@@ -68,7 +68,7 @@ function BriefCard({ card }: { card: Extract<Card, { type: 'brief' }> }) {
 export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; setMessages: (f: (m: Msg[]) => Msg[]) => void }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const { prefs } = useStore();
+  const { aiModel } = useStore();
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages]);
 
@@ -115,7 +115,7 @@ export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; set
       <div className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 border-b hairline">
         <h1 id="sora-chat-title" className="text-xl sm:text-2xl font-semibold tracking-tight">Sora Calendly AI</h1>
         <span className="chip text-[11px] max-w-full" title="Which engine answers your requests">
-          <IconSparkle className="w-3.5 h-3.5" />{(prefs.geminiApiKey || localGeminiModel) ? `Gemini · ${prefs.geminiApiKey ? prefs.geminiModel : localGeminiModel}` : 'Offline engine'}
+          <IconSparkle className="w-3.5 h-3.5" />{aiModel ? `Gemini · ${aiModel}` : 'Offline engine'}
         </span>
       </div>
       <div className="flex-1 w-full max-w-3xl self-center overflow-y-auto scroll-thin px-4 sm:px-6 py-4 flex flex-col gap-4">
