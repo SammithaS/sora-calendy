@@ -47,7 +47,7 @@ export default function App() {
     const p = proposeFix(store, f);
     if (!p) post(`I couldn't find a good fix for “${f.text}” — there's no free slot that works.`);
     else post(`Suggested fix for **${f.text}**. Review it and confirm:`, p.id);
-    chatRef.current?.scrollIntoView({ block: 'nearest' });
+    chatRef.current?.scrollIntoView({ block: 'start' });
   };
 
   const isThisWeek = week === weekStart(today);
@@ -55,13 +55,13 @@ export default function App() {
   const activeChanges = state.changes.filter((c) => !c.undone).length;
   const focusAssistant = () => {
     const input = document.getElementById('assistant-input');
-    input?.scrollIntoView({ block: 'nearest' });
+    chatRef.current?.scrollIntoView({ block: 'start' });
     input?.focus({ preventScroll: true });
   };
   const openCalendar = () => {
     setCalendarVisible(true);
     requestAnimationFrame(() => {
-      weekRef.current?.scrollIntoView({ block: 'nearest' });
+      weekRef.current?.scrollIntoView({ block: 'start' });
       weekRef.current?.focus({ preventScroll: true });
     });
   };
@@ -79,8 +79,8 @@ export default function App() {
   };
 
   return (
-    <div className="h-full lg:p-5">
-      <div className="shell h-full flex gap-3 p-2 sm:p-3 lg:p-4">
+    <div className="h-dvh">
+      <div className="shell h-full flex gap-3 rounded-none !shadow-none p-2 sm:p-3 lg:p-4">
         <div className="flex-1 min-w-0 flex flex-col gap-3 min-h-0">
           {/* Top bar */}
           <header className="flex items-center gap-2 flex-wrap rounded-[28px] bg-[var(--tile)] px-2 py-2 sm:px-3">
@@ -114,13 +114,13 @@ export default function App() {
             {connectError && <p className="basis-full text-[13px] text-[var(--bad)]" role="alert">{connectError}</p>}
           </header>
 
-          <main className={`flex-1 min-h-0 grid gap-3 grid-cols-1 overflow-y-auto lg:overflow-hidden ${calendarVisible ? 'lg:grid-cols-[minmax(0,1.35fr)_minmax(380px,1fr)] xl:grid-cols-[minmax(0,1.5fr)_minmax(420px,1fr)]' : ''}`}>
-            <div ref={chatRef} className="min-w-0 min-h-[max(470px,74dvh)] lg:min-h-0">
+          <main className="flex-1 min-h-0 min-w-0 flex flex-col gap-3 overflow-y-auto scroll-thin">
+            <div ref={chatRef} className="h-full min-h-0 min-w-0 shrink-0">
               <AssistantPanel messages={messages} setMessages={setMessages} />
             </div>
-            {calendarVisible && <aside id="calendar-pane" className="min-w-0 lg:min-h-0 flex flex-col gap-3 lg:overflow-y-auto scroll-thin" aria-label="Calendar workspace">
+            {calendarVisible && <aside id="calendar-pane" className="min-w-0 shrink-0 flex flex-col gap-3" aria-label="Calendar workspace">
               {/* Week panel */}
-              <section ref={weekRef} tabIndex={-1} className="panel flex flex-col min-h-[450px] lg:min-h-[340px] lg:flex-1 overflow-hidden relative" aria-label="Calendar">
+              <section ref={weekRef} tabIndex={-1} className="panel flex flex-col h-[clamp(450px,76dvh,820px)] overflow-hidden relative" aria-label="Calendar">
                 <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-3">
                   <div className="min-w-0">
                     <h2 className="text-lg font-medium leading-tight">{isThisWeek ? 'This week' : 'Week of ' + fmtDay(week)}</h2>
