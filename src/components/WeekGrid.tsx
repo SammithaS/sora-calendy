@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CalEvent, Proposal } from '../lib/types';
-import { addDaysKey, dateKey, fmtClock, fmtTime, minutesOfDay, fmtDay, tzAbbrev } from '../lib/time';
+import { addDaysKey, at, dateKey, fmtTime, minutesOfDay, fmtDay, tzAbbrev } from '../lib/time';
 import { IconGlobe, IconPeople, IconPlus, IconStar, IconTarget } from './Icons';
 
-const START_H = 8;
-const END_H = 20;
+const DAY_MINUTES = 24 * 60;
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const PX = 56; // pixels per hour
 const COLS = '52px repeat(7, minmax(0, 1fr))';
 
@@ -17,7 +17,20 @@ interface Props {
   onSelect: (e: CalEvent) => void;
 }
 
-type Placed = { e: CalEvent; col: number; cols: number; ghost?: boolean; old?: boolean };
+type Segment = { e: CalEvent; start: number; end: number; ghost?: boolean; old?: boolean };
+type Placed = Segment & { col: number; cols: number };
+
+function timedEventSegment(e: CalEvent, day: string, tz: string) {
+  const start = Date.parse(e.start);
+  const end = Date.parse(e.end);
+  const midnight = at(day, 0, tz).getTime();
+  const nextMidnight = at(addDaysKey(day, 1), 0, tz).getTime();
+  if (!(start < end && start < nextMidnight && end > midnight)) return null;
+  const startMinute = start <= midnight ? 0 : minutesOfDay(e.start, tz);
+  const endMinute = end >= nextMidnight ? DAY_MINUTES : minutesOfDay(e.end, tz);
+  // The clock can repeat an hour during a daylight-saving transition.
+  return { start: startMinute, end: Math.max(startMinute + 1, endMinute) };
+}
 
 /** Event colour and icon by kind: focus, optional, external, else a normal meeting. */
 function kindOf(e: CalEvent) {
@@ -27,11 +40,11 @@ function kindOf(e: CalEvent) {
   return { cls: 'ev', Icon: IconPeople };
 }
 
-function layout(evs: { e: CalEvent; ghost?: boolean; old?: boolean }[]): Placed[] {
-  const sorted = [...evs].sort((a, b) => a.e.start.localeCompare(b.e.start) || b.e.end.localeCompare(a.e.end));
+function layout(evs: Segment[]): Placed[] {
+  const sorted = [...evs].sort((a, b) => a.start - b.start || b.end - a.end);
   const out: Placed[] = [];
   let cluster: Placed[] = [];
-  let clusterEnd = '';
+  let clusterEnd = 0;
   const flush = () => {
     const cols = Math.max(1, ...cluster.map((p) => p.col + 1));
     cluster.forEach((p) => (p.cols = cols));
@@ -39,12 +52,12 @@ function layout(evs: { e: CalEvent; ghost?: boolean; old?: boolean }[]): Placed[
     cluster = [];
   };
   for (const x of sorted) {
-    if (cluster.length && x.e.start >= clusterEnd) { flush(); clusterEnd = ''; }
-    const used = new Set(cluster.filter((p) => p.e.end > x.e.start).map((p) => p.col));
+    if (cluster.length && x.start >= clusterEnd) { flush(); clusterEnd = 0; }
+    const used = new Set(cluster.filter((p) => p.end > x.start).map((p) => p.col));
     let col = 0;
     while (used.has(col)) col++;
     cluster.push({ ...x, col, cols: 1 });
-    if (x.e.end > clusterEnd) clusterEnd = x.e.end;
+    if (x.end > clusterEnd) clusterEnd = x.end;
   }
   flush();
   return out;
@@ -57,9 +70,6 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
     return () => clearInterval(t);
   }, []);
   const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = PX * 1; // start around 9 am
-  }, []);
 
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDaysKey(weekStart, i)), [weekStart]);
   const today = dateKey(now, tz);
@@ -73,19 +83,34 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
         if (it.after) ghosts.push({ ...it.after, id: `ghost-${it.after.id}` });
       }
     }
-    const map = new Map<string, { e: CalEvent; ghost?: boolean; old?: boolean }[]>();
+    const map = new Map(days.map((day) => [day, [] as Segment[]]));
     const push = (e: CalEvent, f: { ghost?: boolean; old?: boolean } = {}) => {
-      const d = dateKey(e.start, tz);
-      if (!map.has(d)) map.set(d, []);
-      map.get(d)!.push({ e, ...f });
+      const first = dateKey(e.start, tz);
+      const last = dateKey(e.end, tz);
+      for (const [day, segments] of map) {
+        if (day < first || day > last) continue;
+        const segment = timedEventSegment(e, day, tz);
+        if (segment) segments.push({ e, ...segment, ...f });
+      }
     };
     for (const e of events) if (!e.allDay && e.status !== 'cancelled') push(e, ghostIds.has(e.id) ? { old: true } : {});
     for (const g of ghosts) push(g, { ghost: true });
     return map;
-  }, [events, preview, tz]);
+  }, [days, events, preview, tz]);
+
+  const todayEvents = (byDay.get(today) ?? []).filter((segment) => !segment.ghost);
+  const weekEvents = [...byDay.values()].flat().filter((segment) => !segment.ghost);
+  const firstEvent = todayEvents.length
+    ? Math.min(...todayEvents.map((segment) => segment.start))
+    : weekEvents.some((segment) => segment.start >= 8 * 60 && segment.start < 20 * 60)
+      ? 9 * 60
+      : Math.min(DAY_MINUTES, ...weekEvents.map((segment) => segment.start));
+  const initialHour = firstEvent === DAY_MINUTES ? 8 : Math.max(0, Math.floor(firstEvent / 60) - 1);
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = PX * initialHour;
+  }, [weekStart, tz, initialHour]);
 
   const allDay = events.filter((e) => e.allDay && e.status !== 'cancelled' && e.allDay.start <= days[6] && e.allDay.end > days[0]);
-  const hours = Array.from({ length: END_H - START_H }, (_, i) => START_H + i);
 
   return (
     <div className="h-full overflow-x-auto scroll-thin">
@@ -124,11 +149,11 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
       )}
 
       <div ref={scroller} className="flex-1 overflow-y-auto scroll-thin">
-        <div className="grid gap-1 relative" style={{ gridTemplateColumns: COLS, height: PX * (END_H - START_H) }}>
+        <div className="grid gap-1 relative" style={{ gridTemplateColumns: COLS, height: PX * HOURS.length }}>
           <div className="relative">
-            {hours.map((h) => (
-              <div key={h} className="absolute right-2 text-[11px] muted" style={{ top: (h - START_H) * PX + 4 }}>
-                {h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`}
+            {HOURS.map((h) => (
+              <div key={h} className="absolute right-2 text-[11px] muted" style={{ top: h * PX + 4 }}>
+                {h % 12 || 12} {h < 12 ? 'am' : 'pm'}
               </div>
             ))}
           </div>
@@ -137,26 +162,23 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
             const weekend = di >= 5;
             return (
               <div key={d} className="relative">
-                {hours.map((h) => (
-                  <div key={h} className={`absolute left-0 right-0 rounded-[12px] ${weekend ? 'hatch' : 'tile'}`} style={{ top: (h - START_H) * PX + 2, height: PX - 4 }} />
+                {HOURS.map((h) => (
+                  <div key={h} className={`absolute left-0 right-0 rounded-[12px] ${weekend ? 'hatch' : 'tile'}`} style={{ top: h * PX + 2, height: PX - 4 }} />
                 ))}
                 {d === today && (() => {
                   const m = minutesOfDay(now, tz);
-                  if (m < START_H * 60 || m > END_H * 60) return null;
                   return (
-                    <div className="absolute -left-1 right-0 z-30 pointer-events-none flex items-center" style={{ top: ((m - START_H * 60) / 60) * PX - 5 }} aria-hidden="true">
+                    <div className="absolute -left-1 right-0 z-30 pointer-events-none flex items-center" style={{ top: (m / 60) * PX - 5 }} aria-hidden="true">
                       <div className="w-2.5 h-2.5 rounded-full bg-[var(--accent)] shrink-0" />
                       <div className="flex-1 border-t-2 border-dashed border-[var(--accent)]" />
                     </div>
                   );
                 })()}
-                {placed.map(({ e, col, cols, ghost, old }) => {
-                  const s = Math.max(minutesOfDay(e.start, tz), START_H * 60);
-                  const en = Math.min(minutesOfDay(e.end, tz) || 24 * 60, END_H * 60);
-                  if (en <= START_H * 60 || s >= END_H * 60) return null;
-                  const top = ((s - START_H * 60) / 60) * PX;
-                  const h = Math.max(((en - s) / 60) * PX - 3, 18);
+                {placed.map(({ e, col, cols, ghost, old, start, end }) => {
+                  const h = Math.max(((end - start) / 60) * PX - 3, 18);
+                  const top = Math.min((start / 60) * PX + 1, HOURS.length * PX - h);
                   const k = kindOf(e);
+                  const label = `${start === 0 ? '12 am' : fmtTime(e.start, tz)}–${end === DAY_MINUTES ? '12 am' : fmtTime(e.end, tz)}`;
                   const roomy = h >= 46 && cols === 1;
                   const Icon = ghost ? IconPlus : k.Icon;
                   const badge = ghost ? 'Pending' : !e.organizerSelf && roomy ? 'Not organiser' : null;
@@ -164,14 +186,14 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
                     <button
                       key={e.id}
                       onClick={() => !ghost && onSelect(e)}
-                      title={`${ghost ? 'Pending: ' : ''}${e.title}\n${fmtClock(e.start, tz)}–${fmtTime(e.end, tz)}`}
+                      title={`${ghost ? 'Pending: ' : ''}${e.title}\n${label}`}
                       className={`absolute rounded-[12px] text-left overflow-hidden text-[12px] leading-tight flex items-start gap-1.5 ${roomy ? 'px-2 py-1.5' : 'px-1.5 py-0.5'} ${ghost ? 'ev-ghost z-20' : k.cls} ${old ? 'ev-old' : ''} ${highlight.includes(e.id) ? 'ev-hl z-10' : ''}`}
-                      style={{ top: top + 1, height: h, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
+                      style={{ top, height: h, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
                     >
                       {roomy && <span className="ev-icon shrink-0 w-6 h-6 rounded-full hidden xl:grid place-items-center"><Icon className="w-3.5 h-3.5" /></span>}
                       <span className="min-w-0 flex-1">
                         <span className="ev-title block font-medium truncate">{e.title}</span>
-                        {h > 30 && <span className="ev-meta block truncate text-[11px]">{fmtClock(e.start, tz)}–{fmtTime(e.end, tz)}</span>}
+                        {h > 30 && <span className="ev-meta block truncate text-[11px]">{label}</span>}
                       </span>
                       {badge && h > 30 && <span className={`ev-badge absolute bottom-1 right-1 ${ghost ? '' : 'hidden 2xl:inline'}`}>• {badge}</span>}
                     </button>
