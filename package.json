@@ -1,0 +1,87 @@
+{
+  "name": "sora-calendy",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "eval": "tsx evals/run.ts",
+    "typecheck": "tsc -b",
+    "tauri": "tauri",
+    "app": "npm run build && electron .",
+    "app:dist": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@google/genai": "^3.6.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.12.6",
+    "@types/node": "^26.6.10",
+    "@types/react": "^19.3.2",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "date-fns": "^4.4.0",
+    "date-fns-tz": "^3.2.0",
+    "dexie": "^4.4.7",
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0",
+    "fake-indexeddb": "^6.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "5.9",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  },
+  "main": "electron/main.cjs",
+  "description": "AI-native calendar prototype",
+  "author": "Sora Calendy",
+  "build": {
+    "appId": "com.soracalendy.app",
+    "productName": "Sora Calendy",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "src-tauri/icons/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sora Calendy"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "src-tauri/icons/icon.icns",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "src-tauri/icons/icon.png",
+      "category": "Office"
+    }
+  }
+}
