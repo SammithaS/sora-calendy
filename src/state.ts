@@ -5,7 +5,7 @@ import { Assistant } from './lib/ai/assistant';
 import { seedWeek } from './lib/seed';
 import { dateKey } from './lib/time';
 import { loadState, saveState } from './lib/persistence';
-import { GoogleAdapter, allowsLocalGoogleClientOverride, gisTokenProvider, desktopTokenProvider, googleClientIdFor, isDesktopApp, loadSharedGoogleClientId, prepareGoogleSignIn } from './lib/adapters/google';
+import { GoogleAdapter, allowsLocalGoogleClientOverride, gisTokenProvider, desktopTokenProvider, googleClientIdFor, isDesktopApp, isHostedServerAuth, loadSharedGoogleClientId, prepareGoogleSignIn, serverTokenProvider } from './lib/adapters/google';
 import { SampleAdapter } from './lib/adapters/sample';
 import { startGooglePush, type GooglePushStatus } from './lib/adapters/google-push';
 
@@ -68,7 +68,19 @@ export async function boot() {
   await loadSharedGoogleClientId();
   const googleClientId = googleClientIdFor(store.state.prefs.googleClientId);
   prepareGoogleSignIn(googleClientId);
-  if (store.state.prefs.mode === 'live' && googleClientId) {
+  const url = new URL(location.href);
+  const outcome = isHostedServerAuth() ? url.searchParams.get('google') : null;
+  const reason = url.searchParams.get('reason');
+  if (outcome === 'connected' || outcome === 'error') {
+    url.searchParams.delete('google');
+    url.searchParams.delete('reason');
+    history.replaceState(history.state, '', url);
+  }
+  if (outcome === 'connected') {
+    // A fresh consent can select another account. Start from a full sync.
+    store.set({ events: [], snapshot: {}, changes: [], proposals: {}, highlight: [] });
+    connectGoogle(null, false).catch(() => {});
+  } else if (store.state.prefs.mode === 'live' && (googleClientId || isHostedServerAuth())) {
     store.set({ events: saved?.events ?? [], snapshot: saved?.snapshot ?? {}, changes: saved?.changes ?? [] });
     const syncToken = saved?.googleSyncVersion === GOOGLE_SYNC_VERSION ? saved.syncToken ?? null : null;
     connectGoogle(syncToken, false).catch(() => {});
@@ -78,6 +90,13 @@ export async function boot() {
   } else {
     if (store.state.prefs.mode === 'live') store.set({ prefs: { ...store.state.prefs, mode: 'sample' } });
     reseedSample();
+  }
+  if (outcome === 'error') {
+    const message = reason === 'setup' ? 'Ask the admin to check that the saved Google client ID and secret are from the same Web OAuth client.'
+      : reason === 'consent' ? 'Google Calendar access wasn’t granted. Try connecting again.'
+        : reason === 'state' ? 'Google sign-in expired. Start again from Connect Google Calendar.'
+          : 'Google sign-in was temporarily unavailable. Try again.';
+    store.set({ googleAuthError: message });
   }
   store.onPersist = persist;
   persist();
@@ -127,12 +146,21 @@ async function syncGoogle(ad: GoogleAdapter) {
 export async function connectGoogle(syncToken: string | null = null, interactive = true) {
   const { googleClientId: override, googleClientSecret, timezone } = store.state.prefs;
   const googleClientId = googleClientIdFor(override);
-  if (!googleClientId) throw new Error(allowsLocalGoogleClientOverride()
+  const hosted = isHostedServerAuth();
+  if (!googleClientId && (interactive || !hosted)) throw new Error(allowsLocalGoogleClientOverride()
     ? 'Add a Google OAuth client ID in Settings first.'
     : 'An admin needs to set up Google Calendar sign-in for this site.');
   let getPushToken: (() => Promise<string>) | undefined;
   let getToken: () => Promise<string>;
-  if (isDesktopApp()) {
+  if (hosted) {
+    if (interactive) {
+      store.set({ googleAuthError: '' });
+      location.assign('/api/google-auth?action=start');
+      return;
+    }
+    getToken = serverTokenProvider();
+    getPushToken = getToken;
+  } else if (isDesktopApp()) {
     const desktop = desktopTokenProvider(googleClientId, googleClientSecret);
     if (interactive) await desktop(true);
     getToken = () => desktop(false);

@@ -1,11 +1,11 @@
-// Setup popup for the shared Google client ID.
-// Not set → paste and save. Set → shows only that it's set (never the ID), with Remove. To change it: Remove, then add.
 import { useEffect, useState } from 'react';
 import { adminGoogleClient, loadSharedGoogleClientId } from '../lib/adapters/google';
 
 export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
-  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<{ configured: boolean; canRemove: boolean } | null>(null);
   const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const [setupKey, setSetupKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -13,30 +13,41 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError('');
-    try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setError((e as Error).message); } finally {
+      setClientSecret('');
+      setSetupKey('');
+      setBusy(false);
+    }
   };
 
   useEffect(() => {
-    run(async () => setConfigured((await adminGoogleClient({ action: 'status' })).configured));
+    run(async () => setStatus(await adminGoogleClient({ action: 'status' })));
   }, []);
 
   const save = () => run(async () => {
-    await adminGoogleClient({ action: 'set', clientId: clientId.trim() });
+    setStatus(await adminGoogleClient({ action: 'set', clientId: clientId.trim(), clientSecret: clientSecret.trim(), setupKey: setupKey.trim() }));
     setClientId('');
-    setConfigured(true);
-    setNotice('Client ID saved. Test users can now click Connect Google Calendar.');
+    setNotice('Credentials saved. Test users can now try Connect Google Calendar.');
     await loadSharedGoogleClientId();
     onChanged();
   });
 
-  const remove = () => run(async () => {
-    if (!confirm('Remove the Google client ID? Test users won’t be able to sign in until a new one is added.')) return;
-    await adminGoogleClient({ action: 'remove' });
-    setConfigured(false);
-    setNotice('Client ID removed. You can add a new one.');
-    await loadSharedGoogleClientId();
-    onChanged();
-  });
+  const remove = () => {
+    if (!confirm('Remove the shared Google credentials? Everyone will need to reconnect after an admin adds a new pair.')) return;
+    void run(async () => {
+      const result = await adminGoogleClient({ action: 'remove', setupKey: setupKey.trim() || undefined });
+      setStatus(result);
+      setNotice(result.configured ? 'Credentials changed. Check the current setup before removing again.' : 'Credentials removed.');
+      await loadSharedGoogleClientId();
+      onChanged();
+    });
+  };
+  const keyField = (
+    <label className="flex flex-col gap-1 text-[13px]">
+      Admin setup key
+      <input type="password" autoComplete="off" value={setupKey} onChange={(e) => setSetupKey(e.target.value)} />
+    </label>
+  );
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/40 grid place-items-center p-4" onClick={onClose}>
@@ -46,26 +57,35 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
           <button className="btn !py-0.5" onClick={onClose} aria-label="Close">✕</button>
         </div>
 
-        {configured === null && !error && <p className="text-[13px] muted">Checking…</p>}
+        {status === null && !error && <p className="text-[13px] muted">Checking…</p>}
 
-        {configured === true && (
-          <div className="flex flex-col gap-3">
-            <div className="tile px-3 py-2.5 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[var(--ok)]" />
-              <span className="text-[13.5px] font-medium">Google client ID is set</span>
-              <span className="ml-auto text-[13px] muted tracking-widest" aria-label="hidden">••••••••</span>
-            </div>
-            <p className="text-[12.5px] muted">The ID can’t be viewed or edited. Test users of your Google Cloud app can sign in. To use a different ID, remove this one and add the new one.</p>
-            <button className="btn btn-danger self-start" disabled={busy} onClick={remove}>{busy ? 'Removing…' : 'Remove client ID'}</button>
-          </div>
+        {status?.configured && (
+          <form onSubmit={(e) => { e.preventDefault(); remove(); }} className="flex flex-col gap-3">
+            {['Google client ID', 'Google client secret'].map((label) => (
+              <div key={label} className="tile px-3 py-2.5 flex items-center gap-2">
+                <span className="text-[13.5px] font-medium">{label}</span>
+                <span className="ml-auto text-[13px] muted tracking-widest" aria-label="Saved and hidden">••••••••</span>
+              </div>
+            ))}
+            <p className="text-[12.5px] muted">Remove the saved pair before adding new credentials. {status.canRemove ? 'Your Calendar connection allows you to remove them.' : 'Connect Google Calendar or enter the admin setup key to remove them.'}</p>
+            {!status.canRemove && keyField}
+            <button className="btn btn-danger self-start" disabled={busy || (!status.canRemove && !setupKey.trim())}>{busy ? 'Removing…' : 'Remove credentials'}</button>
+          </form>
         )}
 
-        {configured === false && (
+        {status && !status.configured && (
           <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex flex-col gap-3">
-            <p className="text-[13px] muted">No client ID is set. Paste the Web application client ID from Google Cloud. After saving, it can’t be viewed, only removed.</p>
-            <input autoFocus autoComplete="off" spellCheck={false} aria-label="Google OAuth client ID" placeholder="123456-abc….apps.googleusercontent.com"
-              value={clientId} onChange={(e) => setClientId(e.target.value)} />
-            <button className="btn btn-primary" disabled={busy || !clientId.trim()}>{busy ? 'Saving…' : 'Save client ID'}</button>
+            <p className="text-[13px] muted">Use the ID and secret from the same Google Cloud Web OAuth client.</p>
+            {keyField}
+            <label className="flex flex-col gap-1 text-[13px]">
+              Google client ID
+              <input autoComplete="off" spellCheck={false} value={clientId} onChange={(e) => setClientId(e.target.value)} />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px]">
+              Google client secret
+              <input type="password" autoComplete="off" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+            </label>
+            <button className="btn btn-primary" disabled={busy || !clientId.trim() || !clientSecret.trim() || !setupKey.trim()}>{busy ? 'Saving…' : 'Save credentials'}</button>
           </form>
         )}
 

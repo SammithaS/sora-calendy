@@ -22,8 +22,6 @@ Open http://localhost:5173. The app starts in **sample mode**, with a seeded wee
 | `npm test` | Vitest suite covering calendar tools, assistant guardrails, Google sync and invitations, and signed webhook notifications |
 | `npm run eval` | 200-case eval against the seeded fixture → `evals/report.md`. Exits non-zero if a threshold is missed. Set `GEMINI_API_KEY` to evaluate Gemini instead of the offline engine. |
 | `npm run build` | Production build into `dist/` (installable PWA) |
-| `npm run app` | Builds and launches Electron at `http://localhost:47321`. |
-| `npm run app:dist` | Builds the unsigned Windows installer at `release/Sora Calendy Setup 0.1.0.exe`. Windows SmartScreen may warn. |
 
 ## Demo script (about 3 minutes)
 
@@ -41,12 +39,35 @@ Open http://localhost:5173. The app starts in **sample mode**, with a seeded wee
 ## Live mode (Google Calendar)
 
 1. In Google Cloud Console, create a project and enable the **Google Calendar API**. In Google Auth Platform, set the audience to **External**, keep publishing status at **Testing**, add your account as a test user, and add the `https://www.googleapis.com/auth/calendar.events` scope under **Data Access**.
-2. For the browser, create a **Web application** OAuth client. Add `http://localhost`, the exact local origin you use (such as `http://localhost:4174`), and your hosted origin under **Authorized JavaScript origins**. On the live site, the admin opens **Settings → Admin setup** and pastes the client ID (see *Admin setup on Vercel* below). No redeploy is needed. There is no client ID variable in Vercel or `.env.local`; on `localhost`, paste an ID into **Settings** for testing. For Windows, create a separate **Desktop app** OAuth client and paste its ID and secret into **Settings**.
-3. Testers open the live site, click **Connect Google Calendar**, and approve access in Google’s prompt. They never enter an ID. While the Google Cloud app is in **Testing**, only accounts listed under **Test users** (up to 100) can sign in; others see Google’s “access blocked” page. Electron opens your system browser and receives the OAuth callback on a loopback address using PKCE.
+2. Create a **Web application** OAuth client. Add `https://sora-calendy.vercel.app` under **Authorized JavaScript origins** and `https://sora-calendy.vercel.app/api/google-auth?action=callback` under **Authorized redirect URIs**. For local popup testing, also add the exact local origin you use. The admin enters the public client ID under **Settings → Admin setup** after connecting Redis.
+3. In Vercel, set the Production variables listed below and redeploy. Testers click **Connect Google Calendar** and approve access in Google’s prompt. While the Google Cloud app is in **Testing**, add each tester’s account under **Test users**.
 
 The app requests the `calendar.events` scope and calls Calendar API v3 directly from the browser. On the first connection it does a full sync (30 days back, 90 ahead). After that it does incremental syncs with a sync token every 90 seconds and whenever the window regains focus, and falls back to a full sync on 410. Each write goes to Google first, and the local copy is replaced with Google's version. A rejected write shows as **failed** and the local copy is left untouched.
 
-Live mode syncs your primary calendar. The week grid shows all-day entries above timed events and excludes them from meeting hours and availability calculations. Move all-day entries in Google Calendar. To invite people, enter comma-separated addresses in the new meeting's preview and click **Confirm & send invites**. Google Calendar sends the invitations. Undo sends the cancellation. Desktop refresh tokens issued while the OAuth app is in Testing expire after seven days. Reconnect in Settings when that happens.
+Live mode syncs your primary calendar. The week grid shows all-day entries above timed events and excludes them from meeting hours and availability calculations. Move all-day entries in Google Calendar. To invite people, enter comma-separated addresses in the new meeting's preview and click **Confirm & send invites**. Google Calendar sends the invitations. Undo sends the cancellation. Moves currently suppress attendee updates.
+
+### Hosted sign-in and silent sync
+
+In Vercel → Project → Settings → Environment Variables, add these server-only values to **Production** and redeploy.
+
+- `SESSION_SECRET` is at least 32 random bytes encoded in base64. It protects the saved Google credentials and browser sessions. Changing it expires sessions and requires removing and re-adding the saved pair.
+- `GOOGLE_SETUP_KEY` is a separate value of exactly 32 random bytes encoded in base64. Give it only to the admin who should be able to add credentials.
+
+Generate each value privately by running `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately. Enter the matching Google client ID and secret in **Admin setup** on the live site.
+
+The server requires the Upstash Redis credentials from **Storage**. The hosted app uses authorization code OAuth with PKCE. The server stores encrypted refresh tokens and uses a scoped HttpOnly cookie to recognize the browser session. The browser receives short-lived access tokens in memory and syncs on load, on focus, and every 90 seconds while it is open. **Disconnect Google** revokes the grant and clears the session. Local testing still uses the Google popup, and Google Meet transcript consent remains separate.
+
+The hosted prototype’s browser session lasts up to seven days. Google also expires refresh tokens after seven days for External apps in Testing that request Calendar access. Testers reconnect when the session expires. See [Google’s OAuth token lifetime guidance](https://developers.google.com/identity/protocols/oauth2#expiration).
+
+| Live test with a real Google account | Status |
+|---|---|
+| Connect and confirm the first full sync | Not verified |
+| Reload and confirm sync resumes without another popup | Not verified |
+| Leave the session for more than an hour and confirm silent sync | Not verified |
+| Disconnect and confirm the next visit asks to connect | Not verified |
+| Create, move, delete, and Undo a test change in Google Calendar | Not verified |
+| Edit an event in Google Calendar and confirm it appears on focus or within 90 seconds | Not verified |
+| Ask calendar questions and confirm the live reply says Gemini and passes grounding | Not verified |
 
 ### Gemini on Vercel
 
@@ -57,15 +78,13 @@ Live mode syncs your primary calendar. The week grid shows all-day entries above
 
 ### Admin setup on Vercel
 
-The shared client ID is stored on the server (`api/google-client.ts`):
+The shared Google OAuth pair is encrypted in Upstash Redis.
 
-1. One-time storage setup: in Vercel → Project → **Storage**, connect an **Upstash Redis** database (free tier is fine). This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; redeploy once. No client ID goes into Vercel; it's only added in the app.
-2. On the live site: **Settings → Admin setup** → paste the Web client ID → **Save client ID**. Test users can sign in right away.
-3. After saving, the popup only says **Google client ID is set**. Nobody can view or edit the ID. To change it, click **Remove client ID**, then add the new one.
+1. In Vercel → Project → **Storage**, connect Upstash Redis. This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Add the two server values above and deploy.
+2. In the live site’s **Settings → Admin setup**, enter the setup key and the ID and secret from the same Google Cloud Web OAuth client. Click **Save credentials**, then test **Connect Google Calendar**.
+3. After saving, both fields appear masked in Settings. The admin or anyone with a current Google Calendar connection can remove the pair. Removal invalidates Sora’s shared Google sessions. An admin can then add another pair and users can reconnect.
 
-Notes:
-- **No password protects this screen.** Any visitor who opens Admin setup can remove the ID, or remove it and add a different one. That's fine for a prototype; add a password or Vercel's deployment protection before sharing widely.
-- A Google client ID is public by design: each tester's browser sends it to Google to sign in. Hiding it in the setup screen is cosmetic.
+Google OAuth uses the public client ID in the sign-in request. The client secret is sent to Sora when saved and is never returned by an API.
 
 ### Google Calendar push on Vercel
 
@@ -81,7 +100,7 @@ Mocked tests cover the Calendar adapter. Real-account consent, initial sync, cre
 
 ### Summarize a Google Meet transcript
 
-Enable the **Google Meet API** in the same Google Cloud project and add `https://www.googleapis.com/auth/meetings.space.readonly` under **Data Access**. Connect Google Calendar, configure Gemini, and ask **Summarize the transcript for Design Sync on 2026-11-25**. If the title matches several meetings, choose the occurrence. Approve **Authorize Google Meet** when prompted, using an account that can access the transcript. The web app opens Google’s consent popup. The Windows app uses the system browser and returns to Sora after consent.
+Enable the **Google Meet API** in the same Google Cloud project and add `https://www.googleapis.com/auth/meetings.space.readonly` under **Data Access**. Connect Google Calendar, configure Gemini, and ask **Summarize the transcript for Design Sync on 2026-11-25**. If the title matches several meetings, choose the occurrence. Approve **Authorize Google Meet** when prompted, using an account that can access the transcript. The web app opens Google’s separate Meet consent popup.
 
 Sora fetches the available transcript entries from Google Meet, sends them to the configured Gemini model, and shows the summary with the original Google Docs link when Google provides it. Sora keeps the summary only in the current chat view and does not store the transcript or summary in a database or reuse them in later prompts. Google’s API offers transcript entries for 30 days after the conference.
 
@@ -89,7 +108,7 @@ See [the evaluation report](evals/report.md) for the latest Gemini sample and it
 
 ## Privacy
 
-- Events, settings, the API key and the change log are stored on your device (IndexedDB) and nowhere else. **Settings → Wipe all local data** deletes all of it.
+- Events, settings, and the change log are stored on your device in IndexedDB. The Gemini key, Google client secret, and encrypted OAuth refresh tokens stay server-side.
 - Only the fields a request needs are sent to Gemini: titles, local times and attendee first names. Emails are never sent. An event's description is sent only when you ask about that invite.
 - On the Gemini free tier, Google may use prompts to improve its products. The app says so in Settings. Sample mode avoids sending real data.
 

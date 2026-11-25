@@ -99,7 +99,13 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <input className="mt-1 w-full" aria-label="Webhook URL" readOnly
             value={webhookUrl ?? ''} placeholder="Configured webhook URL appears here" />
         </div>
-        {prefs.mode === 'live' && <button className="btn" onClick={() => { signOutGoogle(); useSampleMode(); }}>Disconnect Google</button>}
+        {prefs.mode === 'live' && <button className="btn" disabled={connecting} onClick={async () => {
+          setErr('');
+          setConnecting(true);
+          try { await signOutGoogle(); useSampleMode(); }
+          catch (error) { setErr(error instanceof Error ? error.message : 'Could not disconnect Google Calendar.'); }
+          finally { setConnecting(false); }
+        }}>Disconnect Google</button>}
         {prefs.mode === 'sample' && <button className="btn" onClick={() => reseedSample()}>Reset sample week</button>}
       </section>
     </Modal>

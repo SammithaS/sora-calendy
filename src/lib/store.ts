@@ -29,6 +29,7 @@ export interface StoreState {
   prefs: Prefs;
   highlight: string[];
   syncStatus: string;
+  googleAuthError: string;
   /** Gemini model the server offers ('' = offline engine). The API key never reaches the browser. */
   aiModel: string;
 }
@@ -56,6 +57,7 @@ export class Store {
       prefs: { ...DEFAULT_PREFS },
       highlight: [],
       syncStatus: '',
+      googleAuthError: '',
       aiModel: '',
       ...init,
     };

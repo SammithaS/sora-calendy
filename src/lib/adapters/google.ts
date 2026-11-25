@@ -204,10 +204,11 @@ export async function loadSharedGoogleClientId(fetchFn: typeof fetch = (...a) =>
   return configuredWebGoogleClientId();
 }
 
-export type AdminAction = { action: 'status' } | { action: 'set'; clientId: string } | { action: 'remove' };
+export type AdminAction = { action: 'status' }
+  | { action: 'set'; clientId: string; clientSecret: string; setupKey: string }
+  | { action: 'remove'; setupKey?: string };
 
-/** Setup call for the shared client ID: check whether one is set, add one, or remove it. Never returns the ID. */
-export async function adminGoogleClient(req: AdminAction, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<{ configured: boolean }> {
+export async function adminGoogleClient(req: AdminAction, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<{ configured: boolean; canRemove: boolean }> {
   let res: Response;
   try {
     res = await fetchFn('/api/google-client', {
@@ -221,12 +222,16 @@ export async function adminGoogleClient(req: AdminAction, fetchFn: typeof fetch 
   const body = await res.json().catch(() => ({}));
   if (res.status === 404) throw new Error('Admin setup needs the hosted site (the server part isn’t running here).');
   if (!res.ok) throw new Error(body.error ?? `Server returned ${res.status}.`);
-  return { configured: Boolean(body.configured) };
+  return { configured: Boolean(body.configured), canRemove: Boolean(body.canRemove) };
 }
 
 export function allowsLocalGoogleClientOverride(): boolean {
   return isDesktopApp() || (typeof window !== 'undefined'
     && ['localhost', '127.0.0.1', '[::1]'].includes(window.location?.hostname));
+}
+
+export function isHostedServerAuth(): boolean {
+  return typeof window !== 'undefined' && !!window.location?.hostname && !allowsLocalGoogleClientOverride();
 }
 
 export function googleClientIdFor(override: string): string {
@@ -268,6 +273,29 @@ export class GoogleReconnectRequired extends Error {
   constructor() {
     super('Reconnect Google Calendar to sync.');
   }
+}
+
+export function serverTokenProvider(fetchFn: typeof fetch = fetch): () => Promise<string> {
+  let cached: { token: string; expiresAt: number } | undefined;
+  let pending: Promise<string> | undefined;
+  return () => {
+    if (cached && cached.expiresAt > Date.now() + 60000) return Promise.resolve(cached.token);
+    if (pending) return pending;
+    pending = (async () => {
+      const res = await fetchFn('/api/google-auth?action=token', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+      });
+      if (res.status === 401) throw new GoogleReconnectRequired();
+      if (!res.ok) throw new Error('Google Calendar could not refresh access. Try again.');
+      const body = await res.json();
+      if (typeof body.access_token !== 'string' || !body.access_token || !(Number(body.expires_in) > 0)) {
+        throw new Error('Google Calendar returned an invalid access token.');
+      }
+      cached = { token: body.access_token, expiresAt: Date.now() + Number(body.expires_in) * 1000 };
+      return cached.token;
+    })().finally(() => { pending = undefined; });
+    return pending;
+  };
 }
 
 /** Returns a function that yields a valid access token, prompting sign-in when needed. */
@@ -325,7 +353,15 @@ export async function googleMeetToken(clientId: string, clientSecret: string, in
   });
 }
 
-export function signOutGoogle() {
+export async function signOutGoogle() {
+  if (isHostedServerAuth()) {
+    const res = await fetch('/api/google-auth?action=signout', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error('Could not disconnect Google Calendar. Try again.');
+    meetTokenCache = null;
+    return;
+  }
   if (window.soraDesktop) { window.soraDesktop.googleSignOut().catch(() => {}); return; }
   if (tokenCache && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(tokenCache.token, () => {});
   tokenCache = null;

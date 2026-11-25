@@ -111,7 +111,7 @@ export default function App() {
                 </button>
               )}
             </div>
-            {connectError && <p className="basis-full text-[13px] text-[var(--bad)]" role="alert">{connectError}</p>}
+            {(connectError || state.googleAuthError) && <p className="basis-full text-[13px] text-[var(--bad)]" role="alert">{connectError || state.googleAuthError}</p>}
           </header>
 
           <main className="flex-1 min-h-0 min-w-0 flex flex-col gap-3 overflow-y-auto scroll-thin">

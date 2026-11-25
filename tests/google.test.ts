@@ -43,7 +43,8 @@ it('uses the client ID the admin added in the app and starts Google consent only
     await expect(gisTokenProvider('other')(false)).rejects.toThrow('Reconnect Google Calendar');
     expect(start).toHaveBeenCalledTimes(1);
   } finally {
-    signOutGoogle();
+    vi.stubGlobal('window', { ...window, location: { hostname: 'localhost' } });
+    await signOutGoogle();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
