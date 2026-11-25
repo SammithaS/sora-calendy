@@ -30,12 +30,25 @@ export class Assistant {
   private agent?: GeminiAgent;
   private agentKey = '';
   private awaitingTranscriptTitle = false;
+  private calendarEpoch = 0;
 
   constructor(
     private store: Store,
     private localGemini?: { model: string; baseUrl: string },
     private prepareCalendar?: (now: Date, trace: number) => Promise<void>,
+    private verifyCalendar?: () => Promise<void>,
   ) {}
+
+  resetCalendar() {
+    this.calendarEpoch++;
+    this.history = [];
+    this.session = {};
+    this.awaitingTranscriptTitle = false;
+  }
+
+  private assertCalendar(epoch: number) {
+    if (epoch !== this.calendarEpoch) throw new Error('The connected calendar changed. Ask again.');
+  }
 
   /** Use Gemini through this site's server route (which holds the key), or turn it off with undefined. */
   setServerGemini(cfg?: { model: string; baseUrl: string }) {
@@ -73,6 +86,9 @@ export class Assistant {
   }
 
   async handle(text: string, now = new Date()): Promise<AssistantReply> {
+    const epoch = this.calendarEpoch;
+    await this.verifyCalendar?.();
+    this.assertCalendar(epoch);
     const trace = newAgentTurn();
     const meeting = transcriptRequest(text);
     const followUp = this.awaitingTranscriptTitle;
@@ -84,12 +100,14 @@ export class Assistant {
       }
     }
     const s = await this.scope(text, trace);
+    this.assertCalendar(epoch);
     if (s.label === 'out_of_scope') {
       return { text: OUT_OF_SCOPE_REPLY, cards: [], scope: s.label, engine: 'local', grounded: true };
     }
     const calendarText = s.label === 'mixed' && s.calendarPart ? s.calendarPart : text;
     try {
       await this.prepareCalendar?.(now, trace);
+      this.assertCalendar(epoch);
     } catch {
       return { text: 'I couldn’t refresh your Google Calendar. Try again in a moment.', cards: [], scope: s.label, engine: 'local', grounded: false };
     }
@@ -97,7 +115,7 @@ export class Assistant {
     const g = await this.gemini();
     if (g) {
       try {
-        r = await g.run(this.store, this.history, calendarText, now, trace);
+        r = await g.run(this.store, this.history, calendarText, now, trace, () => this.assertCalendar(epoch));
       } catch (err) {
         const limited = (err as Error)?.name === 'RateLimitError' || /AI limit reached/.test(String((err as Error)?.message));
         return {
@@ -109,6 +127,8 @@ export class Assistant {
     } else {
       r = await logCall('Local assistant', 'Handle calendar request', async () => runLocal(this.store, calendarText, now, this.session), trace);
     }
+    await this.verifyCalendar?.();
+    this.assertCalendar(epoch);
     r.scope = s.label;
     if (s.label === 'mixed') r.text = `${r.text}\n\n*${MIXED_DECLINE}*`;
     this.history.push({ role: 'user', parts: [{ text: calendarText }] }, { role: 'model', parts: [{ text: r.text }] });
@@ -117,6 +137,7 @@ export class Assistant {
   }
 
   private async matchTranscriptMeeting(query: string, now: Date, trace: number): Promise<AssistantReply> {
+    const epoch = this.calendarEpoch;
     if (!(this.store.adapter instanceof GoogleAdapter)) return transcriptReply('Connect Google Calendar in Settings to summarize a Google Meet transcript.');
     if (!query) {
       this.awaitingTranscriptTitle = true;
@@ -138,6 +159,7 @@ export class Assistant {
     title = title.replace(/^the\s+/i, '').replace(/^["“]|["”]$/g, '').trim();
     try {
       await this.prepareCalendar?.(now, trace);
+      this.assertCalendar(epoch);
     } catch {
       return transcriptReply('I couldn’t refresh your Google Calendar to find that meeting. Try again in a moment.');
     }
@@ -170,15 +192,20 @@ export class Assistant {
     try {
       // Request interactive consent directly from the button click before network lookups.
       const approved = authorize ? await googleMeetToken(googleClientId, googleClientSecret, true) : undefined;
+      await this.verifyCalendar?.();
+      if (this.store.adapter !== adapter) return transcriptReply('The connected calendar changed. Ask for the transcript again.');
       const code = await logCall('Google Calendar', 'events.get', () => adapter.meetingCode(event.remoteId!), trace);
       const token = approved ?? await googleMeetToken(googleClientId, googleClientSecret);
       const transcript = await logCall('Google Meet', 'Fetch transcript', () => fetchMeetTranscript({ code, start: event.start, end: event.end }, token), trace);
+      await this.verifyCalendar?.();
       if (this.store.adapter !== adapter) return transcriptReply('The connected calendar changed. Ask for the transcript again.');
       const agent = await this.gemini();
+      if (this.store.adapter !== adapter) return transcriptReply('The connected calendar changed. Ask for the transcript again.');
       if (!agent) return transcriptReply('Gemini isn’t set up on the server yet, so meeting transcripts can’t be summarized. Ask the admin to add GEMINI_API_KEY in Vercel.');
       let summary: string;
       try { summary = await agent.summarizeTranscript(transcript.text, trace); }
       catch { return transcriptReply('Gemini could not summarize the transcript. Try again later.'); }
+      await this.verifyCalendar?.();
       if (this.store.adapter !== adapter) return transcriptReply('The connected calendar changed. Ask for the transcript again.');
       return transcriptReply(summary, [{ type: 'transcript-summary', title: event.title, sourceLinks: transcript.sourceLinks }], true);
     } catch (error) {

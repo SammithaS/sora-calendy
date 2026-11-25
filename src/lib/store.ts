@@ -31,6 +31,7 @@ export interface StoreState {
   highlight: string[];
   syncStatus: string;
   googleAuthError: string;
+  calendarEpoch: number;
   /** Gemini model the server offers ('' = offline engine). The API key never reaches the browser. */
   aiModel: string;
 }
@@ -59,6 +60,7 @@ export class Store {
       highlight: [],
       syncStatus: '',
       googleAuthError: '',
+      calendarEpoch: 0,
       aiModel: '',
       ...init,
     };
@@ -146,10 +148,12 @@ export class Store {
       }
     }
     const written: Change['ops'] = [];
+    const adapter = this.adapter;
     this.applying = true;
     try {
       for (const op of ops) {
-        const result = await this.adapter.write(op.before, op.after, op);
+        if (this.adapter !== adapter) return null;
+        const result = await adapter.write(op.before, op.after, op);
         written.push({ ...op, after: result });
         op.after = result;
       }
@@ -157,17 +161,18 @@ export class Store {
       // Roll back anything that reached the remote calendar in this batch.
       for (const w of written.reverse()) {
         try {
-          await this.adapter.write(w.after, w.before, w);
+          if (this.adapter === adapter) await adapter.write(w.after, w.before, w);
         } catch {
           /* surfaced below */
         }
       }
       const msg = err instanceof Error ? err.message : String(err);
-      this.updateProposal(id, { status: 'failed', error: msg });
+      if (this.adapter === adapter) this.updateProposal(id, { status: 'failed', error: msg });
       return null;
     } finally {
       this.applying = false;
     }
+    if (this.adapter !== adapter) return null;
     const change: Change = { id: newId('chg'), at: new Date().toISOString(), label: p.title, ops };
     this.commitOps(ops);
     this.set({
@@ -183,7 +188,12 @@ export class Store {
     const ch = this.state.changes.find((c) => c.id === changeId);
     if (!ch || ch.undone) return false;
     const reversed = ch.ops.map((o) => ({ ...o, before: o.after, after: o.before })).reverse();
-    for (const op of reversed) await this.adapter.write(op.before, op.after, op);
+    const adapter = this.adapter;
+    for (const op of reversed) {
+      if (this.adapter !== adapter) return false;
+      await adapter.write(op.before, op.after, op);
+    }
+    if (this.adapter !== adapter) return false;
     this.commitOps(reversed);
     this.set({
       changes: this.state.changes.map((c) => (c.id === changeId ? { ...c, undone: true } : c)),

@@ -18,6 +18,11 @@ function weekLabel(week: string) {
 }
 
 export default function App() {
+  const { calendarEpoch } = useStore();
+  return <Workspace key={calendarEpoch} />;
+}
+
+function Workspace() {
   const state = useStore();
   const tz = state.prefs.timezone;
   const today = dateKey(new Date(), tz);

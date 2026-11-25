@@ -69,19 +69,22 @@ function callback(state: string, browserCookie?: string) {
     headers: browserCookie ? { Cookie: browserCookie } : {},
   }));
 }
-function POSTWithSession(action: 'token' | 'signout', sid: string, requestOrigin = origin) {
+function sessionBinding(sid: string) {
+  return createHash('sha256').update(sid.slice('sora_session='.length)).digest('hex');
+}
+function POSTWithSession(action: 'token' | 'signout' | 'session', sid: string, requestOrigin = origin, expected = sessionBinding(sid)) {
   return POST(new Request(`${endpoint}?action=${action}`, {
-    method: 'POST', headers: { Origin: requestOrigin, Cookie: sid },
+    method: 'POST', headers: { Origin: requestOrigin, Cookie: sid, 'X-Sora-Calendar-Session': expected },
   }));
 }
 function responseCookie(response: Response, name: string) {
   return response.headers.getSetCookie().find(value => value.startsWith(name + '=')) ?? '';
 }
-async function authorize() {
+async function authorize(previousSession = '') {
   const initial = await start();
   const params = new URL(initial.headers.get('location')!).searchParams;
   const stateCookie = responseCookie(initial, 'sora_oauth_state').split(';')[0];
-  const result = await callback(params.get('state')!, stateCookie);
+  const result = await callback(params.get('state')!, [stateCookie, previousSession].filter(Boolean).join('; '));
   return { params, stateCookie, result, sid: responseCookie(result, 'sora_session').split(';')[0] };
 }
 
@@ -165,8 +168,32 @@ it('revokes and clears on sign-out, and denies cross-origin token or sign-out re
 
 it('maps a missing server session to the existing browser reconnect error', async () => {
   const fetchToken = vi.fn(async () => Response.json({ reconnect: true }, { status: 401 }));
-  await expect(serverTokenProvider(fetchToken)()).rejects.toBeInstanceOf(GoogleReconnectRequired);
+  await expect(serverTokenProvider('expected-session', fetchToken)()).rejects.toBeInstanceOf(GoogleReconnectRequired);
   expect(fetchToken).toHaveBeenCalledWith('/api/google-auth?action=token', expect.objectContaining({
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-Sora-Calendar-Session': 'expected-session' },
   }));
+});
+
+it('expires the previous session after a switch and refuses stale tabs using the new cookie', async () => {
+  const first = await authorize();
+  expect(await (await POSTWithSession('session', first.sid)).json()).toEqual({ sessionId: sessionBinding(first.sid) });
+  expect((await POSTWithSession('token', first.sid)).status).toBe(200);
+  const second = await authorize(first.sid);
+  expect(second.sid).not.toBe(first.sid);
+  expect((await POSTWithSession('token', first.sid)).status).toBe(401);
+  for (const action of ['token', 'signout'] as const) {
+    const stale = await POSTWithSession(action, second.sid, origin, sessionBinding(first.sid));
+    expect(stale.status).toBe(409);
+    expect(stale.headers.getSetCookie()).toHaveLength(0);
+  }
+  expect(revocations).toEqual([]);
+  expect((await POSTWithSession('token', second.sid)).status).toBe(200);
+});
+
+it('revalidates a browser session instead of reusing an old browser access token', async () => {
+  const fetchToken = vi.fn(async () => Response.json({ access_token: 'test-token', expires_in: 3600 }));
+  const read = serverTokenProvider('expected-session', fetchToken);
+  await expect(read()).resolves.toBe('test-token');
+  await expect(read()).resolves.toBe('test-token');
+  expect(fetchToken).toHaveBeenCalledTimes(2);
 });

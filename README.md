@@ -59,6 +59,8 @@ The server requires the Upstash Redis credentials from **Storage**. The hosted a
 
 The hosted prototype’s browser session lasts up to seven days. Google also expires refresh tokens after seven days for External apps in Testing that request Calendar access. Testers reconnect when the session expires. See [Google’s OAuth token lifetime guidance](https://developers.google.com/identity/protocols/oauth2#expiration).
 
+Each browser profile uses one connected Google account. **Switch Google account** replaces the active connection after successful consent and clears the previous account’s events, chat and activity from Sora. Live calendar data stays in memory, and scheduling preferences are saved in the browser.
+
 | Live test with a real Google account | Status |
 |---|---|
 | Connect and confirm the first full sync | Not verified |

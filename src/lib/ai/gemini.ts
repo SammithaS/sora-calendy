@@ -324,13 +324,17 @@ export class GeminiAgent {
   }
 
   /** Run one user turn. history holds prior user/model text turns. */
-  async run(store: Store, history: Content[], text: string, now: Date, trace?: number): Promise<AssistantReply> {
+  async run(store: Store, history: Content[], text: string, now: Date, trace?: number, assertCalendar = () => {}): Promise<AssistantReply> {
     const turn: TurnState = { cards: [], facts: [], readUntrusted: false };
     const contents: Content[] = [...history.slice(-8), { role: 'user', parts: [{ text }] }];
     const config = { systemInstruction: systemPrompt(store, now), tools: [{ functionDeclarations: TOOL_DECLS as never }], temperature: 0.2 };
     let finalText = '';
     for (let step = 0; step < 8; step++) {
-      const res = await withRetry(() => logCall('Gemini', 'Generate response', () => this.ai.models.generateContent({ model: this.model, contents, config }), trace));
+      const res = await withRetry(() => {
+        assertCalendar();
+        return logCall('Gemini', 'Generate response', () => this.ai.models.generateContent({ model: this.model, contents, config }), trace);
+      });
+      assertCalendar();
       const calls = res.functionCalls ?? [];
       const modelParts: Part[] = res.candidates?.[0]?.content?.parts ?? [];
       if (!calls.length) { finalText = res.text ?? ''; break; }
@@ -338,6 +342,7 @@ export class GeminiAgent {
       const responses: Part[] = [];
       let stop = false;
       for (const call of calls) {
+        assertCalendar();
         const name = TOOL_DECLS.find((tool) => tool.name === call.name)?.name ?? 'Unknown tool';
         const finish = startCall('Calendar tool', name, trace);
         let out: unknown;
@@ -359,9 +364,13 @@ export class GeminiAgent {
     let g = checkGrounding(finalText, turn.facts, text, store.tz);
     if (!g.ok) {
       contents.push({ role: 'model', parts: [{ text: finalText }] }, { role: 'user', parts: [{ text: `Your reply contained details not in the tool results (${g.problems.join('; ')}). Rewrite it using only facts from the tool results.` }] });
-      const res = await withRetry(() => logCall('Gemini', 'Grounding rewrite', () => this.ai.models.generateContent({
-        model: this.model, contents, config: { ...config, tools: undefined },
-      }), trace));
+      const res = await withRetry(() => {
+        assertCalendar();
+        return logCall('Gemini', 'Grounding rewrite', () => this.ai.models.generateContent({
+          model: this.model, contents, config: { ...config, tools: undefined },
+        }), trace);
+      });
+      assertCalendar();
       finalText = res.text ?? '';
       g = checkGrounding(finalText, turn.facts, text, store.tz);
     }

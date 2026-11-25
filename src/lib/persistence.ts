@@ -10,6 +10,13 @@ class DB extends Dexie {
   constructor() {
     super('sora-calendy');
     this.version(1).stores({ kv: 'key' });
+    this.version(2).stores({ kv: 'key' }).upgrade(async (transaction) => {
+      const kv = transaction.table<KV>('kv');
+      const row = await kv.get('state');
+      if (row?.value) await kv.put({ key: 'state', value: withoutLiveCalendar(row.value as Persisted) });
+      // Older feedback could include Chat replies with live event details.
+      await kv.delete('feedback');
+    });
   }
 }
 
@@ -20,6 +27,11 @@ function getDb() {
 }
 
 export type Persisted = Pick<StoreState, 'events' | 'snapshot' | 'changes' | 'prefs'> & { seededFor?: string };
+
+function withoutLiveCalendar(state: Persisted): Persisted {
+  if (state.prefs?.mode !== 'live' && !state.events?.some((event) => event.source === 'google')) return state;
+  return { prefs: state.prefs, events: [], snapshot: {}, changes: [] };
+}
 
 export async function loadState(): Promise<Persisted | null> {
   try {
@@ -33,8 +45,9 @@ export async function loadState(): Promise<Persisted | null> {
 let timer: ReturnType<typeof setTimeout> | undefined;
 export function saveState(s: Persisted) {
   clearTimeout(timer);
+  const safe = withoutLiveCalendar(s);
   timer = setTimeout(() => {
-    getDb().kv.put({ key: 'state', value: s }).catch(() => {});
+    getDb().kv.put({ key: 'state', value: safe }).catch(() => {});
   }, 300);
 }
 

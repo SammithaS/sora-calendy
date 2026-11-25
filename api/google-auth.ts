@@ -62,7 +62,7 @@ export async function GET(request: Request) {
       const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       auth.search = new URLSearchParams({
         client_id: client.id, redirect_uri: redirectUri, response_type: 'code', scope: SCOPE,
-        access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
+        access_type: 'offline', prompt: 'select_account consent', include_granted_scopes: 'true', state,
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
       }).toString();
       return redirect(auth.href, cookie(STATE, state, STATE_TTL));
@@ -99,7 +99,7 @@ export async function POST(request: Request) {
   const url = new URL(request.url);
   if (request.headers.get('origin') !== url.origin || url.protocol !== 'https:') return json({ error: 'Not allowed.' }, 403);
   const action = url.searchParams.get('action');
-  if (action !== 'token' && action !== 'signout') return json({ error: 'Unknown action.' }, 404);
+  if (action !== 'token' && action !== 'signout' && action !== 'session') return json({ error: 'Unknown action.' }, 404);
   const cfg = configuration();
   if (!cfg) return json({ error: 'Google OAuth is not configured on the server.' }, 503);
   const { redis, key } = cfg;
@@ -117,7 +117,10 @@ export async function POST(request: Request) {
     return clearCookie(true);
   };
   try {
-    if (!sid) return clearCookie(action === 'token');
+    if (!sid) return clearCookie(action !== 'signout');
+    if (action !== 'session' && request.headers.get('x-sora-calendar-session') !== digest) {
+      return json({ reconnect: true }, 409);
+    }
     // GETDEL makes sign-out invalidate the session even when Google's revoke endpoint is unavailable.
     const session = unseal<Session>(await redis([action === 'signout' ? 'GETDEL' : 'GET', sessionKey]), sessionKey, key);
     if (action === 'signout') {
@@ -131,6 +134,7 @@ export async function POST(request: Request) {
     }
     const client = (await readGoogleClient(redis, key))?.client;
     if (!session || !client || !currentSession(session, client)) return await reconnect();
+    if (action === 'session') return json({ sessionId: digest });
     const rate = await redis(['EVAL', "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n", 1, `sora:oauth-rate:${digest}`]);
     if (Number(rate) > 30) return json({ error: 'Too many token requests. Try again in a minute.' }, 429);
     const cached = unseal<Access>(await redis(['GET', accessKey]), accessKey, key);

@@ -80,7 +80,9 @@ export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; set
     setInput('');
     setBusy(true);
     try {
+      const adapter = store.adapter;
       const r = await (resolve ? resolve() : assistant.handle(text, new Date()));
+      if (store.adapter !== adapter) return;
       setMessages((m) => m.map((x) => (x.id === aid ? { ...x, text: r.text, reply: r, pending: false } : x)));
       if (store.state.prefs.mode === 'live' && r.cards.some((card) => card.type === 'brief')) store.markSeen();
     } catch (err) {
@@ -106,7 +108,9 @@ export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; set
 
   const thumbsDown = async (m: Msg, idx: number) => {
     const req = [...messages.slice(0, idx)].reverse().find((x) => x.role === 'user');
-    await saveFeedback({ at: new Date().toISOString(), request: req?.text ?? '', reply: m.text, scope: m.reply?.scope ?? '', engine: m.reply?.engine ?? '' });
+    if (store.state.prefs.mode !== 'live') {
+      await saveFeedback({ at: new Date().toISOString(), request: req?.text ?? '', reply: m.text, scope: m.reply?.scope ?? '', engine: m.reply?.engine ?? '' });
+    }
     setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, reply: x.reply ? { ...x.reply, facts: ['__feedback'] } : x.reply } : x)));
   };
 

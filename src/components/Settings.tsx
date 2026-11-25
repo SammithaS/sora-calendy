@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { store, useStore, reseedSample, connectGoogle, useSampleMode, useGooglePushStatus } from '../state';
-import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, signOutGoogle, isDesktopApp } from '../lib/adapters/google';
+import { store, useStore, reseedSample, connectGoogle, disconnectGoogle, useSampleMode, useGooglePushStatus } from '../state';
+import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, isDesktopApp } from '../lib/adapters/google';
 import { fmtDay, dateKey, fmtClock, tzAbbrev } from '../lib/time';
 import { GoogleConnectionSettings } from './AdminSetup';
 import { useAgentLog } from '../lib/agent-log';
@@ -104,11 +104,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         setConnecting(true);
         try { await connectGoogle(); } catch (e) { setErr((e as Error).message); }
         finally { setConnecting(false); }
-      }}>{connecting ? 'Connecting…' : 'Connect Google Calendar'}</button>
+      }}>{connecting ? 'Connecting…' : prefs.mode === 'live' ? 'Switch Google account' : 'Connect Google Calendar'}</button>
       {prefs.mode === 'live' && <button className="btn ml-2" disabled={connecting} onClick={async () => {
         setErr('');
         setConnecting(true);
-        try { await signOutGoogle(); useSampleMode(); }
+        try { await disconnectGoogle(); }
         catch (error) { setErr(error instanceof Error ? error.message : 'Could not disconnect Google Calendar.'); }
         finally { setConnecting(false); }
       }}>Disconnect Google</button>}

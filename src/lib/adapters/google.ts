@@ -72,7 +72,7 @@ export class GoogleAdapter implements CalendarAdapter {
     private getToken: () => Promise<string>,
     private tz: string,
     private fetchFn: typeof fetch = (...a) => fetch(...a),
-    private calendarId = 'primary',
+    private sessionSignal?: AbortSignal,
   ) {}
 
   async meetingCode(eventId: string) {
@@ -84,9 +84,12 @@ export class GoogleAdapter implements CalendarAdapter {
   }
 
   private async call(path: string, init: RequestInit = {}): Promise<any> {
+    this.sessionSignal?.throwIfAborted();
     const token = await this.getToken();
-    const res = await this.fetchFn(`${API}/calendars/${encodeURIComponent(this.calendarId)}${path}`, {
+    this.sessionSignal?.throwIfAborted();
+    const res = await this.fetchFn(`${API}/calendars/primary${path}`, {
       ...init,
+      signal: this.sessionSignal,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
     });
     if (res.status === 401 && tokenCache?.token === token) tokenCache = null;
@@ -225,6 +228,7 @@ export function desktopTokenProvider(clientId: string, clientSecret: string): (i
 
 let tokenCache: { token: string; exp: number; clientId: string } | null = null;
 let meetTokenCache: { token: string; exp: number; clientId: string } | null = null;
+let meetAuthorization = 0;
 let gisLoading: Promise<void> | undefined;
 
 function loadGis(): Promise<void> {
@@ -254,24 +258,34 @@ export class GoogleReconnectRequired extends Error {
   }
 }
 
-export function serverTokenProvider(fetchFn: typeof fetch = fetch): () => Promise<string> {
-  let cached: { token: string; expiresAt: number } | undefined;
+async function hostedAuth(action: 'session' | 'token' | 'signout', session?: string, fetchFn: typeof fetch = fetch) {
+  const res = await fetchFn(`/api/google-auth?action=${action}`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+    ...(session ? { headers: { 'X-Sora-Calendar-Session': session } } : {}),
+  });
+  if (res.status === 401 || res.status === 409) throw new GoogleReconnectRequired();
+  if (!res.ok) throw new Error('Google Calendar access could not be verified. Try again.');
+  return res.json();
+}
+
+export async function hostedCalendarSession(): Promise<string> {
+  const { sessionId } = await hostedAuth('session');
+  if (typeof sessionId !== 'string' || !/^[a-f0-9]{64}$/.test(sessionId)) {
+    throw new Error('Google Calendar returned an invalid session.');
+  }
+  return sessionId;
+}
+
+export function serverTokenProvider(session: string, fetchFn: typeof fetch = fetch): () => Promise<string> {
   let pending: Promise<string> | undefined;
   return () => {
-    if (cached && cached.expiresAt > Date.now() + 60000) return Promise.resolve(cached.token);
     if (pending) return pending;
     pending = (async () => {
-      const res = await fetchFn('/api/google-auth?action=token', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
-      });
-      if (res.status === 401) throw new GoogleReconnectRequired();
-      if (!res.ok) throw new Error('Google Calendar could not refresh access. Try again.');
-      const body = await res.json();
+      const body = await hostedAuth('token', session, fetchFn);
       if (typeof body.access_token !== 'string' || !body.access_token || !(Number(body.expires_in) > 0)) {
         throw new Error('Google Calendar returned an invalid access token.');
       }
-      cached = { token: body.access_token, expiresAt: Date.now() + Number(body.expires_in) * 1000 };
-      return cached.token;
+      return body.access_token as string;
     })().finally(() => { pending = undefined; });
     return pending;
   };
@@ -281,7 +295,7 @@ export function serverTokenProvider(fetchFn: typeof fetch = fetch): () => Promis
 export function gisTokenProvider(clientId: string): (interactive?: boolean) => Promise<string> {
   return async (interactive = true) => {
     const cached = tokenCache?.clientId === clientId ? tokenCache : null;
-    if (cached && cached.exp > Date.now() + 60000) return cached.token;
+    if (!interactive && cached && cached.exp > Date.now() + 60000) return cached.token;
     if (!interactive) throw new GoogleReconnectRequired();
     if (!window.google?.accounts?.oauth2) await loadGis();
     return new Promise<string>((resolve, reject) => {
@@ -298,7 +312,7 @@ export function gisTokenProvider(clientId: string): (interactive?: boolean) => P
         },
         error_callback: (e: any) => reject(new Error(e?.message ?? 'Sign-in was cancelled.')),
       });
-      client.requestAccessToken({ prompt: cached ? '' : 'consent' });
+      client.requestAccessToken({ prompt: cached ? 'select_account' : 'select_account consent' });
     });
   };
 }
@@ -313,12 +327,17 @@ export async function googleMeetToken(clientId: string, clientSecret: string, in
   }
   if (!interactive && meetTokenCache?.clientId === clientId && meetTokenCache.exp > Date.now() + 60000) return meetTokenCache.token;
   if (!interactive) throw new MeetConsentRequired('Authorize Google Meet to continue.');
+  const authorization = meetAuthorization;
   if (!window.google?.accounts?.oauth2) await loadGis();
   return new Promise((resolve, reject) => {
     const oauth = window.google.accounts.oauth2;
     const client = oauth.initTokenClient({
       client_id: clientId, scope: MEET_SCOPE, include_granted_scopes: false,
       callback: (resp: { access_token?: string; expires_in?: string; error?: string; scope?: string }) => {
+        if (authorization !== meetAuthorization) {
+          reject(new GoogleReconnectRequired());
+          return;
+        }
         if (resp.error || !resp.access_token || !resp.scope?.split(' ').includes(MEET_SCOPE)) {
           reject(new Error('Google Meet access was not granted.'));
           return;
@@ -332,17 +351,18 @@ export async function googleMeetToken(clientId: string, clientSecret: string, in
   });
 }
 
-export async function signOutGoogle() {
+export function clearGoogleMeetAccess() {
+  meetAuthorization++;
+  meetTokenCache = null;
+}
+
+export async function signOutGoogle(session?: string) {
+  clearGoogleMeetAccess();
   if (isHostedServerAuth()) {
-    const res = await fetch('/api/google-auth?action=signout', {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error('Could not disconnect Google Calendar. Try again.');
-    meetTokenCache = null;
+    if (session) await hostedAuth('signout', session);
     return;
   }
   if (window.soraDesktop) { window.soraDesktop.googleSignOut().catch(() => {}); return; }
   if (tokenCache && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(tokenCache.token, () => {});
   tokenCache = null;
-  meetTokenCache = null;
 }

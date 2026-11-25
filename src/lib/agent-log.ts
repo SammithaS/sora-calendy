@@ -25,6 +25,10 @@ export function useAgentLog() {
   return useSyncExternalStore(subscribe, () => entries);
 }
 
+export function clearAgentLog() {
+  publish([]);
+}
+
 export function startCall(source: Source, operation: string, turn?: number) {
   const id = ++nextEntry;
   const entry: Entry = { id, source, operation, turn, startedAt: Date.now(), outcome: 'Running' };
