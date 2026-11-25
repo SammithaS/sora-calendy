@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { configuration, currentSession, hash, nonce, readGoogleClient, seal, sessionId, SESSION_TTL, SID, unseal, type Session } from '../server/google-oauth';
+import { configuration, currentSession, hash, nonce, readGoogleClient, seal, sessionId, SESSION_TTL, SID, unseal, type Session } from '../server/google-oauth.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';

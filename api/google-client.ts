@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { CLIENT_ID_RE, configuration, currentSession, GOOGLE_CLIENT_KEY, hash, nonce, readGoogleClient, seal, sessionId, unseal, type GoogleClient, type Session } from '../server/google-oauth';
+import { CLIENT_ID_RE, configuration, currentSession, GOOGLE_CLIENT_KEY, hash, nonce, readGoogleClient, seal, sessionId, unseal, type GoogleClient, type Session } from '../server/google-oauth.js';
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
