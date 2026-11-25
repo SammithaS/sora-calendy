@@ -166,8 +166,8 @@ export function ActivityModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Activity log" onClose={onClose}>
       <div className="flex gap-2 mb-3" role="group" aria-label="Activity views">
-        <button type="button" className={`btn ${showCalls ? '' : 'btn-primary'}`} aria-pressed={!showCalls} onClick={() => setShowCalls(false)}>Calendar changes</button>
-        <button type="button" className={`btn ${showCalls ? 'btn-primary' : ''}`} aria-pressed={showCalls} onClick={() => setShowCalls(true)}>Agent logs</button>
+        <button type="button" className="btn activity-view" aria-pressed={!showCalls} onClick={() => setShowCalls(false)}>Calendar changes</button>
+        <button type="button" className="btn activity-view" aria-pressed={showCalls} onClick={() => setShowCalls(true)}>Agent logs</button>
       </div>
       {showCalls ? <AgentCalls timezone={tz} /> : <>
       <p className="text-[13px] muted mb-3">Everything the assistant changed, after you confirmed it. Each entry can be undone as a unit.</p>
