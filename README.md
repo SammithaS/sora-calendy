@@ -53,7 +53,7 @@ In Vercel → Project → Settings → Environment Variables, add these server-o
 - `SESSION_SECRET` is at least 32 random bytes encoded in base64. It protects the saved Google credentials and browser sessions. Changing it expires sessions and requires removing and re-adding the saved pair.
 - `GOOGLE_SETUP_KEY` is a separate value of exactly 32 random bytes encoded in base64. Give it only to the admin who should be able to add credentials.
 
-Generate each value privately by running `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately. Enter the matching Google client ID and secret in **Admin setup** on the live site.
+Generate each value privately by running `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately. Enter the matching Google client ID and secret in **Settings → Calendar → Admin** on the live site.
 
 The server requires the Upstash Redis credentials from **Storage**. The hosted app uses authorization code OAuth with PKCE. The server stores encrypted refresh tokens and uses a scoped HttpOnly cookie to recognize the browser session. The browser receives short-lived access tokens in memory and syncs on load, on focus, and every 90 seconds while it is open. **Disconnect Google** revokes the grant and clears the session. Local testing still uses the Google popup, and Google Meet transcript consent remains separate.
 
@@ -81,8 +81,9 @@ The hosted prototype’s browser session lasts up to seven days. Google also exp
 The shared Google OAuth pair is encrypted in Upstash Redis.
 
 1. In Vercel → Project → **Storage**, connect Upstash Redis. This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Add the two server values above and deploy.
-2. In the live site’s **Settings → Admin setup**, enter the setup key and the ID and secret from the same Google Cloud Web OAuth client. Click **Save credentials**, then test **Connect Google Calendar**.
-3. After saving, both fields appear masked in Settings. The admin or anyone with a current Google Calendar connection can remove the pair. Removal invalidates Sora’s shared Google sessions. An admin can then add another pair and users can reconnect.
+2. In the live site’s **Settings → Calendar → Admin** tab, enter the setup key and the ID and secret from the same Google Cloud Web OAuth client. Click **Save credentials**.
+3. After saving, both fields are masked and disabled. The **User** tab unlocks and users can click **Connect Google Calendar**.
+4. The admin or anyone with a current Google Calendar connection can remove the pair from the **Admin** tab. Removal locks the **User** tab and invalidates Sora’s shared Google sessions. An admin can then add another pair and users can reconnect.
 
 Google OAuth uses the public client ID in the sign-in request. The client secret is sent to Sora when saved and is never returned by an API.
 

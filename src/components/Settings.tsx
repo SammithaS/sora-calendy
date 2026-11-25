@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { store, useStore, reseedSample, connectGoogle, useSampleMode, useGooglePushStatus } from '../state';
 import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, signOutGoogle, isDesktopApp } from '../lib/adapters/google';
 import { fmtDay, dateKey, fmtClock } from '../lib/time';
-import { AdminSetupModal } from './AdminSetup';
+import { GoogleConnectionSettings } from './AdminSetup';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
@@ -33,8 +33,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [connecting, setConnecting] = useState(false);
   const appClientId = configuredWebGoogleClientId();
   const localClientSetup = allowsLocalGoogleClientOverride();
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [, refresh] = useState(0);
   const push = useGooglePushStatus();
   const [hostedWebhook, setHostedWebhook] = useState<string | null>(null);
   useEffect(() => {
@@ -48,6 +46,26 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   }, []);
   const webhookUrl = push.webhookUrl ?? hostedWebhook;
   const set = (patch: Partial<typeof prefs>) => store.set({ prefs: { ...store.state.prefs, ...patch } });
+  const userConnection = (
+    <div className="mb-3">
+      {!localClientSetup && <p className="text-[12.5px] muted mb-2">Sign in with the Google account whose calendar you want to connect.</p>}
+      <button className="btn btn-primary" disabled={connecting} onClick={async () => {
+        setErr('');
+        setConnecting(true);
+        try { await connectGoogle(null, true); } catch (e) { setErr((e as Error).message); }
+        finally { setConnecting(false); }
+      }}>{connecting ? 'Connecting…' : 'Connect Google Calendar'}</button>
+      {prefs.mode === 'live' && <button className="btn ml-2" disabled={connecting} onClick={async () => {
+        setErr('');
+        setConnecting(true);
+        try { await signOutGoogle(); useSampleMode(); }
+        catch (error) { setErr(error instanceof Error ? error.message : 'Could not disconnect Google Calendar.'); }
+        finally { setConnecting(false); }
+      }}>Disconnect Google</button>}
+      {err && <div role="alert" className="text-[var(--bad)] text-[13px] mt-2">{err}</div>}
+      {prefs.mode === 'live' && syncStatus && <div className="text-[12.5px] muted mt-2">{syncStatus}</div>}
+    </div>
+  );
 
   return (
     <Modal title="Settings" onClose={onClose}>
@@ -63,50 +81,28 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
       <section className="mb-4">
         <h3 className="text-[12px] uppercase tracking-wide muted mb-2">Calendar</h3>
-        <div className="flex gap-2 mb-2">
-          <button className={`btn ${prefs.mode === 'sample' ? 'btn-primary' : ''}`} onClick={() => useSampleMode()}>Sample week</button>
-          <button className={`btn ${prefs.mode === 'live' ? 'btn-primary' : ''}`} disabled={connecting || (!localClientSetup && !appClientId)} onClick={async () => {
-            setErr('');
-            setConnecting(true);
-            try { await connectGoogle(null, true); } catch (e) { setErr((e as Error).message); }
-            finally { setConnecting(false); }
-          }}>{connecting ? 'Connecting…' : 'Connect Google Calendar'}</button>
-        </div>
-        {localClientSetup ? <Row label={appClientId ? 'Google OAuth client override (optional)' : 'Google OAuth client ID'} hint={isDesktopApp()
+        {localClientSetup && <Row label={appClientId ? 'Google OAuth client override (optional)' : 'Google OAuth client ID'} hint={isDesktopApp()
           ? 'A "Desktop app" OAuth client from your Google Cloud project (Testing mode, with yourself as a test user). Sign-in opens in your browser.'
           : appClientId ? 'Leave blank to use the OAuth client configured for this app.'
           : undefined}>
           <input value={prefs.googleClientId} onChange={(e) => set({ googleClientId: e.target.value.trim() })} placeholder={appClientId ? 'Use the app’s Google OAuth client' : 'xxxx.apps.googleusercontent.com'} />
-        </Row> : (
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-[12.5px]">
-            <span className="muted">{appClientId
-              ? 'Sign in with the Google account whose calendar you want to connect.'
-              : 'Waiting for an admin to configure Google Calendar sign-in.'}</span>
-            <button type="button" className="underline" onClick={() => setAdminOpen(true)}>Admin setup</button>
-          </div>
-        )}
-        {adminOpen && <AdminSetupModal onClose={() => setAdminOpen(false)} onChanged={() => refresh((n) => n + 1)} />}
+        </Row>}
         {isDesktopApp() && (
           <Row label="Google OAuth client secret" hint="From the same Desktop app client. Google treats desktop secrets as non-confidential; it is stored only on this computer.">
             <input type="password" value={prefs.googleClientSecret} onChange={(e) => set({ googleClientSecret: e.target.value.trim() })} placeholder="GOCSPX-…" autoComplete="off" />
           </Row>
         )}
-        {err && <div className="text-[var(--bad)] text-[13px] mb-2">{err}</div>}
-        {prefs.mode === 'live' && syncStatus && <div className="text-[12.5px] muted mb-2">{syncStatus}</div>}
-        <div className="tile rounded-md mb-2 px-2.5 py-2 text-[12.5px]">
+        {localClientSetup ? userConnection : <GoogleConnectionSettings>{userConnection}</GoogleConnectionSettings>}
+        <div className="tile rounded-md my-3 px-2.5 py-2 text-[12.5px]">
           <div className="font-medium">Google Calendar webhook</div>
           <div className="muted" role="status">{prefs.mode === 'sample' && !webhookUrl && location.protocol !== 'https:' ? 'Requires a deployed HTTPS endpoint' : push.message}</div>
           <input className="mt-1 w-full" aria-label="Webhook URL" readOnly
             value={webhookUrl ?? ''} placeholder="Configured webhook URL appears here" />
         </div>
-        {prefs.mode === 'live' && <button className="btn" disabled={connecting} onClick={async () => {
-          setErr('');
-          setConnecting(true);
-          try { await signOutGoogle(); useSampleMode(); }
-          catch (error) { setErr(error instanceof Error ? error.message : 'Could not disconnect Google Calendar.'); }
-          finally { setConnecting(false); }
-        }}>Disconnect Google</button>}
-        {prefs.mode === 'sample' && <button className="btn" onClick={() => reseedSample()}>Reset sample week</button>}
+        <div className="flex flex-wrap gap-2">
+          <button className={`btn ${prefs.mode === 'sample' ? 'btn-primary' : ''}`} onClick={() => useSampleMode()}>Sample week</button>
+          {prefs.mode === 'sample' && <button className="btn" onClick={() => reseedSample()}>Reset sample week</button>}
+        </div>
       </section>
     </Modal>
   );

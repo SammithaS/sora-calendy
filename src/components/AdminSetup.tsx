@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { adminGoogleClient, loadSharedGoogleClientId } from '../lib/adapters/google';
 
-export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+export function GoogleConnectionSettings({ children }: { children: ReactNode }) {
+  const id = useId();
+  const [tab, setTab] = useState<'admin' | 'user' | null>(null);
   const [status, setStatus] = useState<{ configured: boolean; canRemove: boolean } | null>(null);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
@@ -9,6 +11,8 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const configured = status?.configured === true;
+  const activeTab = configured ? tab ?? 'user' : 'admin';
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -20,26 +24,29 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
     }
   };
 
-  useEffect(() => {
-    run(async () => setStatus(await adminGoogleClient({ action: 'status' })));
-  }, []);
+  const checkStatus = () => run(async () => {
+    const result = await adminGoogleClient({ action: 'status' });
+    if (result.configured) await loadSharedGoogleClientId();
+    setStatus(result);
+  });
+  useEffect(() => { void checkStatus(); }, []);
 
   const save = () => run(async () => {
-    setStatus(await adminGoogleClient({ action: 'set', clientId: clientId.trim(), clientSecret: clientSecret.trim(), setupKey: setupKey.trim() }));
-    setClientId('');
-    setNotice('Credentials saved. Test users can now try Connect Google Calendar.');
+    const result = await adminGoogleClient({ action: 'set', clientId: clientId.trim(), clientSecret: clientSecret.trim(), setupKey: setupKey.trim() });
     await loadSharedGoogleClientId();
-    onChanged();
+    setTab('admin');
+    setStatus(result);
+    setClientId('');
+    setNotice('Credentials saved. Open the User tab to connect Google Calendar.');
   });
 
   const remove = () => {
     if (!confirm('Remove the shared Google credentials? Everyone will need to reconnect after an admin adds a new pair.')) return;
     void run(async () => {
       const result = await adminGoogleClient({ action: 'remove', setupKey: setupKey.trim() || undefined });
+      await loadSharedGoogleClientId();
       setStatus(result);
       setNotice(result.configured ? 'Credentials changed. Check the current setup before removing again.' : 'Credentials removed.');
-      await loadSharedGoogleClientId();
-      onChanged();
     });
   };
   const keyField = (
@@ -50,32 +57,42 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
   );
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/40 grid place-items-center p-4" onClick={onClose}>
-      <div className="panel w-full max-w-sm p-5" role="dialog" aria-modal="true" aria-label="Google sign-in setup" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-lg font-semibold">Google sign-in setup</h2>
-          <button className="btn !py-0.5" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-
-        {status === null && !error && <p className="text-[13px] muted">Checking…</p>}
-
-        {status?.configured && (
+    <>
+      <div className="flex gap-2 mb-3" role="tablist" aria-label="Google Calendar connection" onKeyDown={(e) => {
+        if (!configured || busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        const next = e.key === 'Home' ? 'admin' : e.key === 'End' ? 'user' : activeTab === 'admin' ? 'user' : 'admin';
+        e.preventDefault();
+        setTab(next);
+        document.getElementById(id + '-' + next)?.focus();
+      }}>
+        {(['admin', 'user'] as const).map((item) => (
+          <button key={item} id={id + '-' + item} type="button" role="tab" aria-selected={activeTab === item}
+            aria-controls={id + '-' + item + '-panel'} tabIndex={activeTab === item ? 0 : -1}
+            disabled={item === 'user' && (!configured || busy)}
+            className={`btn flex-1 ${activeTab === item ? 'btn-primary' : ''}`} onClick={() => setTab(item)}>
+            {item === 'admin' ? 'Admin' : 'User'}
+          </button>
+        ))}
+      </div>
+      <div id={id + '-admin-panel'} role="tabpanel" aria-labelledby={id + '-admin'} hidden={activeTab !== 'admin'}>
+        {configured ? (
           <form onSubmit={(e) => { e.preventDefault(); remove(); }} className="flex flex-col gap-3">
             {['Google client ID', 'Google client secret'].map((label) => (
-              <div key={label} className="tile px-3 py-2.5 flex items-center gap-2">
-                <span className="text-[13.5px] font-medium">{label}</span>
-                <span className="ml-auto text-[13px] muted tracking-widest" aria-label="Saved and hidden">••••••••</span>
-              </div>
+              <label key={label} className="flex flex-col gap-1 text-[13px]">
+                {label}
+                <input className="opacity-70 tracking-widest" value="••••••••" readOnly disabled />
+              </label>
             ))}
-            <p className="text-[12.5px] muted">Remove the saved pair before adding new credentials. {status.canRemove ? 'Your Calendar connection allows you to remove them.' : 'Connect Google Calendar or enter the admin setup key to remove them.'}</p>
+            <p className="text-[12.5px] muted">Credentials saved. Remove the pair before adding new credentials. {status.canRemove ? 'Your Calendar connection allows you to remove them.' : 'Connect Google Calendar or enter the admin setup key to remove them.'}</p>
             {!status.canRemove && keyField}
-            <button className="btn btn-danger self-start" disabled={busy || (!status.canRemove && !setupKey.trim())}>{busy ? 'Removing…' : 'Remove credentials'}</button>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn" type="button" disabled>Edit credentials</button>
+              <button className="btn btn-danger" disabled={busy || (!status.canRemove && !setupKey.trim())}>{busy ? 'Removing…' : 'Remove credentials'}</button>
+            </div>
           </form>
-        )}
-
-        {status && !status.configured && (
+        ) : (
           <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex flex-col gap-3">
-            <p className="text-[13px] muted">Use the ID and secret from the same Google Cloud Web OAuth client.</p>
+            <p className="text-[13px] muted">Save the ID and secret from the same Google Cloud Web OAuth client to unlock the User tab.</p>
             {keyField}
             <label className="flex flex-col gap-1 text-[13px]">
               Google client ID
@@ -85,13 +102,17 @@ export function AdminSetupModal({ onClose, onChanged }: { onClose: () => void; o
               Google client secret
               <input type="password" autoComplete="off" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
             </label>
-            <button className="btn btn-primary" disabled={busy || !clientId.trim() || !clientSecret.trim() || !setupKey.trim()}>{busy ? 'Saving…' : 'Save credentials'}</button>
+            <button className="btn btn-primary" disabled={!status || busy || !clientId.trim() || !clientSecret.trim() || !setupKey.trim()}>{busy ? 'Working…' : 'Save credentials'}</button>
           </form>
         )}
 
         {notice && <div className="mt-3 text-[12.5px] text-[var(--ok)]" role="status">{notice}</div>}
         {error && <div className="mt-3 text-[12.5px] text-[var(--bad)]" role="alert">{error}</div>}
+        {!status && error && <button className="btn mt-2" type="button" onClick={() => void checkStatus()}>Check setup again</button>}
       </div>
-    </div>
+      <div id={id + '-user-panel'} role="tabpanel" aria-labelledby={id + '-user'} hidden={activeTab !== 'user'}>
+        {activeTab === 'user' && children}
+      </div>
+    </>
   );
 }
