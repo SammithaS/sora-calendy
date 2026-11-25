@@ -6,6 +6,8 @@
 //      generateContent are allowed, only from this site's own pages, with a small body limit and an
 //      optional per-IP rate limit (when Upstash Redis is configured).
 
+import { redisRestCredentials } from '../server/redis-env.js';
+
 const GOOGLE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_BODY = 512 * 1024;
@@ -20,9 +22,9 @@ function config() {
 }
 
 async function overLimit(request: Request): Promise<boolean> {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return false;
+  const credentials = redisRestCredentials();
+  if (!credentials) return false;
+  const { url, token } = credentials;
   const ip = (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown';
   const key = `sora:gemini-rate:${ip}:${Math.floor(Date.now() / 60000)}`;
   try {

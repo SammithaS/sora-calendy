@@ -16,6 +16,8 @@ beforeEach(() => {
   db = new Map();
   vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.test');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 't');
+  vi.stubEnv('KV_REST_API_URL', '');
+  vi.stubEnv('KV_REST_API_TOKEN', '');
   vi.stubEnv('SESSION_SECRET', Buffer.alloc(32, 1).toString('base64'));
   vi.stubEnv('GOOGLE_SETUP_KEY', setupKey);
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
@@ -86,6 +88,16 @@ describe('api/google-client', () => {
   it('explains when server storage is missing', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     expect((await post({ action: 'status' })).status).toBe(503);
+  });
+
+  it('uses the Vercel integration URL and write token together when the Upstash pair is incomplete', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    vi.stubEnv('KV_REST_API_URL', 'https://vercel-redis.test');
+    vi.stubEnv('KV_REST_API_TOKEN', 'vercel-write-token');
+    expect((await post(credentials)).status).toBe(200);
+    expect(fetch).toHaveBeenCalledWith('https://vercel-redis.test', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer vercel-write-token' }),
+    }));
   });
 });
 

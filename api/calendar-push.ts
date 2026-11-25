@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { redisRestCredentials } from '../server/redis-env.js';
 
 const GOOGLE = 'https://www.googleapis.com/calendar/v3';
 const CHANNEL_SECONDS = 3600;
@@ -29,17 +30,17 @@ async function handle(request: Request) {
   const url = new URL(request.url);
   const origin = process.env.GOOGLE_CALENDAR_WEBHOOK_ORIGIN;
   const secret = process.env.GOOGLE_CALENDAR_WEBHOOK_SECRET;
-  const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
-  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const redisConfig = redisRestCredentials();
   const webhookUrl = origin?.startsWith('https://') ? new URL('/api/calendar-push?action=notify', origin).href : '';
   const action = url.searchParams.get('action');
   if (request.method === 'GET' && !action) {
-    return response({ webhookUrl: webhookUrl && secret && redisUrl && redisToken ? webhookUrl : null });
+    return response({ webhookUrl: webhookUrl && secret && redisConfig ? webhookUrl : null });
   }
-  if (!webhookUrl || !secret || !redisUrl || !redisToken) return response({ error: 'Webhook is not configured.' }, 503);
+  if (!webhookUrl || !secret || !redisConfig) return response({ error: 'Webhook is not configured.' }, 503);
+  const { url: redisUrl, token: redisToken } = redisConfig;
 
   async function redis(command: (string | number)[]) {
-    const result = await fetch(redisUrl!, {
+    const result = await fetch(redisUrl, {
       method: 'POST',
       headers: { Authorization: `Bearer ${redisToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(command),

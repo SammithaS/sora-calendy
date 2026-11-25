@@ -80,7 +80,7 @@ The hosted prototype’s browser session lasts up to seven days. Google also exp
 
 The shared Google OAuth pair is encrypted in Upstash Redis.
 
-1. In Vercel → Project → **Storage**, connect Upstash Redis. This adds `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Add the two server values above and deploy.
+1. In Vercel → Project → **Storage**, connect Upstash Redis. Sora supports the Vercel integration’s `KV_REST_API_URL` and `KV_REST_API_TOKEN` as well as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Add the two server values above and deploy.
 2. In the live site’s **Settings → Calendar → Admin** tab, enter the setup key and the ID and secret from the same Google Cloud Web OAuth client. Click **Save credentials**.
 3. After saving, both fields are masked and disabled. The **User** tab unlocks and users can click **Connect Google Calendar**.
 4. The admin or anyone with a current Google Calendar connection can remove the pair from the **Admin** tab. Removal locks the **User** tab and invalidates Sora’s shared Google sessions. An admin can then add another pair and users can reconnect.
@@ -93,7 +93,7 @@ Deploy the project root so Vercel includes `api/calendar-push.ts` alongside the 
 
 - `GOOGLE_CALENDAR_WEBHOOK_ORIGIN` is the public HTTPS origin, such as `https://your-project.vercel.app`.
 - `GOOGLE_CALENDAR_WEBHOOK_SECRET` is a randomly generated secret used to sign notification and browser tokens.
-- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are the Redis REST credentials.
+- Use the Redis REST credentials supplied by the integration or set the `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` pair.
 
 Google must be able to reach `/api/calendar-push?action=notify` without a Vercel login. After connecting Google in the hosted app, **Settings → Google Calendar webhook** shows the callback URL and channel status. The server stores only a change marker per channel in Redis. While the page is visible, Sora checks that marker every five seconds and fetches changed events directly from Google. Channels renew while the browser has a valid Google access token. Regular sync continues when push is unavailable.
 

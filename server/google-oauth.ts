@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { redisRestCredentials } from './redis-env.js';
 
 export const GOOGLE_CLIENT_KEY = 'sora:google-oauth-client';
 export const CLIENT_ID_RE = /^\d{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com$/;
@@ -12,9 +13,9 @@ export type GoogleClient = { id: string; secret: string; generation: string };
 export type Session = { refreshToken: string; generation: string; createdAt: number };
 
 export function redisFor() {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
+  const credentials = redisRestCredentials();
+  if (!credentials) return null;
+  const { url, token } = credentials;
   return async (command: (string | number)[]) => {
     const res = await fetch(url, {
       method: 'POST',
