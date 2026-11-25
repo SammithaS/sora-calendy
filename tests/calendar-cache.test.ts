@@ -18,8 +18,6 @@ it('removes legacy live calendar data and keeps future live data out of browser 
   };
   await legacy.table('kv').put({ key: 'state', value: cached });
   await legacy.table('kv').put({ key: 'feedback', value: [{ reply: 'Old calendar reply' }] });
-  legacy.close();
-
   const expected = { prefs: cached.prefs, events: [], snapshot: {}, changes: [] };
   try {
     expect(await loadState()).toEqual(expected);
@@ -30,6 +28,7 @@ it('removes legacy live calendar data and keeps future live data out of browser 
     expect(await loadState()).toEqual(expected);
   } finally {
     vi.useRealTimers();
+    legacy.close();
     await wipeAll();
   }
 });

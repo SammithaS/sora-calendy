@@ -1,28 +1,28 @@
 // On-device storage (IndexedDB via Dexie). Nothing leaves the device except
 // calls to Google (Calendar, and Gemini when a key is set).
-import Dexie, { type Table } from 'dexie';
+import Dexie from 'dexie';
 import type { StoreState } from './store';
 
 interface KV { key: string; value: unknown }
 
-class DB extends Dexie {
-  kv!: Table<KV, string>;
-  constructor() {
-    super('sora-calendy');
-    this.version(1).stores({ kv: 'key' });
-    this.version(2).stores({ kv: 'key' }).upgrade(async (transaction) => {
-      const kv = transaction.table<KV>('kv');
-      const row = await kv.get('state');
-      if (row?.value) await kv.put({ key: 'state', value: withoutLiveCalendar(row.value as Persisted) });
-      // Older feedback could include Chat replies with live event details.
-      await kv.delete('feedback');
-    });
+const DB_NAME = 'sora-calendy';
+let db: Promise<Dexie> | null = null;
+
+async function openDb(): Promise<Dexie> {
+  // Opening the existing schema avoids a version upgrade that can wait for other tabs.
+  const existing = new Dexie(DB_NAME);
+  try {
+    return await existing.open();
+  } catch (error) {
+    if ((error as Error).name !== 'NoSuchDatabaseError') throw error;
+    const fresh = new Dexie(DB_NAME);
+    fresh.version(1).stores({ kv: 'key' });
+    return fresh.open();
   }
 }
 
-let db: DB | null = null;
 function getDb() {
-  if (!db) db = new DB();
+  if (!db) db = openDb().catch((error) => { db = null; throw error; });
   return db;
 }
 
@@ -35,8 +35,20 @@ function withoutLiveCalendar(state: Persisted): Persisted {
 
 export async function loadState(): Promise<Persisted | null> {
   try {
-    const row = await getDb().kv.get('state');
-    return (row?.value as Persisted) ?? null;
+    const database = await getDb();
+    const kv = database.table<KV>('kv');
+    return await database.transaction('rw', kv, async () => {
+      const row = await kv.get('state');
+      const state = row?.value as Persisted | undefined;
+      const safe = state && withoutLiveCalendar(state);
+      if (safe && safe !== state) await kv.put({ key: 'state', value: safe });
+      if (!(await kv.get('calendar-cache-cleaned'))) {
+        // Feedback from older builds could include chat replies with live event details.
+        await kv.delete('feedback');
+        await kv.put({ key: 'calendar-cache-cleaned', value: true });
+      }
+      return safe ?? null;
+    });
   } catch {
     return null;
   }
@@ -47,7 +59,7 @@ export function saveState(s: Persisted) {
   clearTimeout(timer);
   const safe = withoutLiveCalendar(s);
   timer = setTimeout(() => {
-    getDb().kv.put({ key: 'state', value: safe }).catch(() => {});
+    getDb().then((database) => database.table<KV>('kv').put({ key: 'state', value: safe })).catch(() => {});
   }, 300);
 }
 
@@ -56,18 +68,20 @@ export interface FeedbackCase { at: string; request: string; reply: string; scop
 /** Thumbs-down cases, saved without emails or phone numbers, for the eval set. */
 export async function saveFeedback(c: FeedbackCase) {
   const scrub = (s: string) => s.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/\+?\d[\d\s-]{8,}\d/g, '<phone>');
-  const row = await getDb().kv.get('feedback');
+  const kv = (await getDb()).table<KV>('kv');
+  const row = await kv.get('feedback');
   const list = (row?.value as FeedbackCase[]) ?? [];
   list.push({ ...c, request: scrub(c.request), reply: scrub(c.reply).slice(0, 600) });
-  await getDb().kv.put({ key: 'feedback', value: list });
+  await kv.put({ key: 'feedback', value: list });
 }
 
 export async function loadFeedback(): Promise<FeedbackCase[]> {
-  const row = await getDb().kv.get('feedback');
+  const row = await (await getDb()).table<KV>('kv').get('feedback');
   return (row?.value as FeedbackCase[]) ?? [];
 }
 
 export async function wipeAll() {
-  await getDb().delete();
+  clearTimeout(timer);
+  await (await getDb()).delete();
   db = null;
 }
