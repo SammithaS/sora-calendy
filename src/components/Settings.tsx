@@ -3,6 +3,7 @@ import { store, useStore, reseedSample, connectGoogle, useSampleMode, useGoogleP
 import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, signOutGoogle, isDesktopApp } from '../lib/adapters/google';
 import { fmtDay, dateKey, fmtClock } from '../lib/time';
 import { GoogleConnectionSettings } from './AdminSetup';
+import { useAgentLog } from '../lib/agent-log';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
@@ -52,7 +53,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       <button className="btn btn-primary" disabled={connecting} onClick={async () => {
         setErr('');
         setConnecting(true);
-        try { await connectGoogle(null, true); } catch (e) { setErr((e as Error).message); }
+        try { await connectGoogle(); } catch (e) { setErr((e as Error).message); }
         finally { setConnecting(false); }
       }}>{connecting ? 'Connecting…' : 'Connect Google Calendar'}</button>
       {prefs.mode === 'live' && <button className="btn ml-2" disabled={connecting} onClick={async () => {
@@ -110,9 +111,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
 export function ActivityModal({ onClose }: { onClose: () => void }) {
   const { changes, prefs } = useStore();
+  const [showCalls, setShowCalls] = useState(false);
   const tz = prefs.timezone;
   return (
     <Modal title="Activity log" onClose={onClose}>
+      <div className="flex gap-2 mb-3" role="group" aria-label="Activity views">
+        <button type="button" className={`btn ${showCalls ? '' : 'btn-primary'}`} aria-pressed={!showCalls} onClick={() => setShowCalls(false)}>Calendar changes</button>
+        <button type="button" className={`btn ${showCalls ? 'btn-primary' : ''}`} aria-pressed={showCalls} onClick={() => setShowCalls(true)}>Agent logs</button>
+      </div>
+      {showCalls ? <AgentCalls timezone={tz} /> : <>
       <p className="text-[13px] muted mb-3">Everything the assistant changed, after you confirmed it. Each entry can be undone as a unit.</p>
       {changes.length === 0 && <div className="text-[13px] muted">No changes yet.</div>}
       <div className="flex flex-col gap-2">
@@ -133,6 +140,35 @@ export function ActivityModal({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
+      </>}
     </Modal>
+  );
+}
+
+function AgentCalls({ timezone }: { timezone: string }) {
+  const entries = useAgentLog();
+  const timestamp = new Intl.DateTimeFormat(undefined, {
+    timeZone: timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
+  });
+  return (
+    <section aria-label="Agent logs">
+      <p className="text-[13px] muted mb-3">Most recent 100 calls in this tab.</p>
+      {entries.length === 0 && <p className="text-[13px] muted">No calls yet.</p>}
+      <ol className="flex flex-col gap-2">
+        {entries.map((entry) => (
+          <li key={entry.id} className="rounded-lg border hairline p-2.5 text-[13px]">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-medium">{entry.operation}</span>
+              <span className={entry.outcome === 'Failed' ? 'text-[var(--bad)]' : 'muted'}>{entry.outcome}</span>
+            </div>
+            <div className="text-[12px] muted">
+              {entry.source}{entry.turn ? ` · Request ${entry.turn}` : ''} ·{' '}
+              <time dateTime={new Date(entry.startedAt).toISOString()}>{timestamp.format(entry.startedAt)}</time>
+              {entry.finishedAt !== undefined && ` · ${entry.finishedAt - entry.startedAt} ms`}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

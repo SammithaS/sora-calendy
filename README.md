@@ -42,7 +42,7 @@ Open http://localhost:5173. The app starts in **sample mode**, with a seeded wee
 2. Create a **Web application** OAuth client. Add `https://sora-calendy.vercel.app` under **Authorized JavaScript origins** and `https://sora-calendy.vercel.app/api/google-auth?action=callback` under **Authorized redirect URIs**. For local popup testing, also add the exact local origin you use. The admin enters the public client ID under **Settings → Admin setup** after connecting Redis.
 3. In Vercel, set the Production variables listed below and redeploy. Testers click **Connect Google Calendar** and approve access in Google’s prompt. While the Google Cloud app is in **Testing**, add each tester’s account under **Test users**.
 
-The app requests the `calendar.events` scope and calls Calendar API v3 directly from the browser. On the first connection it does a full sync (30 days back, 90 ahead). After that it does incremental syncs with a sync token every 90 seconds and whenever the window regains focus, and falls back to a full sync on 410. Each write goes to Google first, and the local copy is replaced with Google's version. A rejected write shows as **failed** and the local copy is left untouched.
+The app requests the `calendar.events` scope and calls Calendar API v3 directly from the browser. On connection it loads the current week, from Monday at midnight through the next Monday at midnight in the app's time zone. The week controls load the selected week on demand. The current week refreshes every five minutes while visible and when the window regains focus after a minute. Week navigation doesn't call Gemini. Calendar chat and Meet transcript lookup can load their wider calendar context on demand. Each write goes to Google first, and the local copy is replaced with Google's version. A rejected write shows as **failed** and the local copy is left untouched.
 
 Live mode syncs your primary calendar. The week grid shows all-day entries above timed events and excludes them from meeting hours and availability calculations. Move all-day entries in Google Calendar. To invite people, enter comma-separated addresses in the new meeting's preview and click **Confirm & send invites**. Google Calendar sends the invitations. Undo sends the cancellation. Moves currently suppress attendee updates.
 
@@ -55,7 +55,7 @@ In Vercel → Project → Settings → Environment Variables, add these server-o
 
 Generate each value privately by running `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately. Enter the matching Google client ID and secret in **Settings → Calendar → Admin** on the live site.
 
-The server requires the Upstash Redis credentials from **Storage**. The hosted app uses authorization code OAuth with PKCE. The server stores encrypted refresh tokens and uses a scoped HttpOnly cookie to recognize the browser session. The browser receives short-lived access tokens in memory and syncs on load, on focus, and every 90 seconds while it is open. **Disconnect Google** revokes the grant and clears the session. Local testing still uses the Google popup, and Google Meet transcript consent remains separate.
+The server requires the Upstash Redis credentials from **Storage**. The hosted app uses authorization code OAuth with PKCE. The server stores encrypted refresh tokens and uses a scoped HttpOnly cookie to recognize the browser session. The browser receives short-lived access tokens in memory. **Disconnect Google** revokes the grant and clears the session. Local testing still uses the Google popup, and Google Meet transcript consent remains separate.
 
 The hosted prototype’s browser session lasts up to seven days. Google also expires refresh tokens after seven days for External apps in Testing that request Calendar access. Testers reconnect when the session expires. See [Google’s OAuth token lifetime guidance](https://developers.google.com/identity/protocols/oauth2#expiration).
 
@@ -66,7 +66,7 @@ The hosted prototype’s browser session lasts up to seven days. Google also exp
 | Leave the session for more than an hour and confirm silent sync | Not verified |
 | Disconnect and confirm the next visit asks to connect | Not verified |
 | Create, move, delete, and Undo a test change in Google Calendar | Not verified |
-| Edit an event in Google Calendar and confirm it appears on focus or within 90 seconds | Not verified |
+| Edit an event in Google Calendar and confirm it appears on focus or within five minutes while the tab is visible | Not verified |
 | Ask calendar questions and confirm the live reply says Gemini and passes grounding | Not verified |
 
 ### Gemini on Vercel

@@ -52,6 +52,13 @@ export function weekStart(date: string): string {
   return addDaysKey(date, w === 0 ? -6 : 1 - w);
 }
 
+export function weekBounds(monday: string, tz: string) {
+  return {
+    start: at(monday, 0, tz).toISOString(),
+    end: at(addDaysKey(monday, 7), 0, tz).toISOString(),
+  };
+}
+
 export function fmtTime(d: Date | string, tz: string): string {
   const s = formatInTimeZone(new Date(d), tz, 'h:mm a');
   return s.replace(':00 ', ' ').toLowerCase();

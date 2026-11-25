@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react';
 import { Store, DEFAULT_PREFS } from './lib/store';
 import { Assistant } from './lib/ai/assistant';
 import { seedWeek } from './lib/seed';
-import { dateKey } from './lib/time';
+import { dateKey, overlaps, weekBounds, weekStart } from './lib/time';
+import type { CalEvent } from './lib/types';
 import { loadState, saveState } from './lib/persistence';
 import { GoogleAdapter, allowsLocalGoogleClientOverride, gisTokenProvider, desktopTokenProvider, googleClientIdFor, isDesktopApp, isHostedServerAuth, loadSharedGoogleClientId, prepareGoogleSignIn, serverTokenProvider } from './lib/adapters/google';
 import { SampleAdapter } from './lib/adapters/sample';
@@ -14,7 +15,7 @@ export const localGeminiModel: string = import.meta.env.SORA_LOCAL_GEMINI_MODEL 
 export const assistant = new Assistant(store, localGeminiModel ? {
   model: localGeminiModel,
   baseUrl: `${location.origin}/api/local-gemini`,
-} : undefined);
+} : undefined, refreshAssistantCalendar);
 
 /**
  * Gemini runs through a server route that holds the API key: Vercel's /api/gemini in production
@@ -38,15 +39,11 @@ export function useStore() {
 }
 
 let seededFor = '';
-// Backfill the 30-day range covered by Google Meet transcript entries.
-const GOOGLE_SYNC_VERSION = 2;
 
 function persist() {
   const s = store.state;
   saveState({
     events: s.events, snapshot: s.snapshot, changes: s.changes, prefs: s.prefs, seededFor,
-    syncToken: store.adapter instanceof GoogleAdapter ? store.adapter.syncToken : null,
-    googleSyncVersion: GOOGLE_SYNC_VERSION,
   });
 }
 
@@ -79,11 +76,10 @@ export async function boot() {
   if (outcome === 'connected') {
     // A fresh consent can select another account. Start from a full sync.
     store.set({ events: [], snapshot: {}, changes: [], proposals: {}, highlight: [] });
-    connectGoogle(null, false).catch(() => {});
+    connectGoogle(false).catch(() => {});
   } else if (store.state.prefs.mode === 'live' && (googleClientId || isHostedServerAuth())) {
     store.set({ events: saved?.events ?? [], snapshot: saved?.snapshot ?? {}, changes: saved?.changes ?? [] });
-    const syncToken = saved?.googleSyncVersion === GOOGLE_SYNC_VERSION ? saved.syncToken ?? null : null;
-    connectGoogle(syncToken, false).catch(() => {});
+    connectGoogle(false).catch(() => {});
   } else if (saved && saved.seededFor === today && saved.prefs?.mode !== 'live') {
     seededFor = today;
     store.set({ events: saved.events, snapshot: saved.snapshot, changes: saved.changes, syncStatus: 'Sample mode — a seeded week, nothing is sent to Google.' });
@@ -120,30 +116,84 @@ export function useGooglePushStatus() {
   return useSyncExternalStore(subscribePush, () => pushStatus);
 }
 
-let syncing: { adapter: GoogleAdapter; task: Promise<boolean> } | undefined;
-export function syncNow(): Promise<boolean> {
-  const ad = store.adapter;
-  if (!(ad instanceof GoogleAdapter)) return Promise.resolve(false);
-  if (syncing?.adapter === ad) return syncing.task;
-  const task = syncGoogle(ad).finally(() => { if (syncing?.task === task) syncing = undefined; });
-  syncing = { adapter: ad, task };
+const WEEK_POLL_MS = 5 * 60_000;
+let lastWeekSync: { adapter: GoogleAdapter; monday: string; at: number } | undefined;
+let lastAssistantSync: { adapter: GoogleAdapter; at: number } | undefined;
+const rangeRequests = new WeakMap<GoogleAdapter, Map<string, Promise<void>>>();
+
+function refreshRange(adapter: GoogleAdapter, start: string, end: string, trace?: number): Promise<void> {
+  let pending = rangeRequests.get(adapter);
+  if (!pending) {
+    pending = new Map();
+    rangeRequests.set(adapter, pending);
+  }
+  const key = start + '/' + end;
+  const existing = pending.get(key);
+  if (existing) return existing;
+  // Serialize snapshots so overlapping ranges cannot overwrite newer results.
+  const queue = [...pending.values()];
+  const task = Promise.allSettled(queue).then(async () => {
+    if (store.adapter !== adapter) return;
+    const before = new Map(store.state.events.map((event) => [event.id, event]));
+    const { events, cancelled } = await adapter.listRange(start, end, trace);
+    if (store.adapter !== adapter) return;
+    const current = new Map(store.state.events.map((event) => [event.id, event]));
+    const covers = (event: CalEvent) => overlaps(event.start, event.end, start, end);
+    const merged = new Map([...current].filter(([id, event]) => !covers(event) || before.get(id) !== event));
+    for (const id of cancelled) {
+      const event = current.get(id);
+      if (event && before.get(id) === event) merged.set(id, { ...event, status: 'cancelled' });
+    }
+    for (const event of events) {
+      // Keep writes committed by the user while Google was answering this read.
+      if (before.get(event.id) === current.get(event.id)) merged.set(event.id, event);
+    }
+    store.replaceEvents([...merged.values()]);
+  }).finally(() => pending.delete(key));
+  pending.set(key, task);
   return task;
 }
 
-async function syncGoogle(ad: GoogleAdapter) {
+export async function syncCalendarWeek(monday: string) {
+  const adapter = store.adapter;
+  if (!(adapter instanceof GoogleAdapter)) throw new Error('Google Calendar is still connecting.');
+  const { start, end } = weekBounds(monday, store.tz);
+  await refreshRange(adapter, start, end);
+}
+
+async function syncNow(allowRecent = false): Promise<boolean> {
+  const adapter = store.adapter;
+  if (!(adapter instanceof GoogleAdapter)) return false;
+  const monday = weekStart(dateKey(new Date(), store.tz));
+  if (allowRecent && lastWeekSync?.adapter === adapter && lastWeekSync.monday === monday
+    && Date.now() - lastWeekSync.at < 60_000) return true;
   try {
-    const next = await ad.sync(store.state.events);
-    if (store.adapter !== ad) return false;
-    if (next) store.replaceEvents(next);
+    await syncCalendarWeek(monday);
+    if (store.adapter !== adapter) return false;
+    lastWeekSync = { adapter, monday, at: Date.now() };
     store.set({ syncStatus: `Live — synced with Google at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: store.state.prefs.timezone })} (read verified)` });
     return true;
   } catch (err) {
-    if (store.adapter === ad) store.set({ syncStatus: `Live — sync failed: ${(err as Error).message} (not verified)` });
+    if (store.adapter === adapter) store.set({ syncStatus: `Live — sync failed: ${(err as Error).message} (not verified)` });
     return false;
   }
 }
 
-export async function connectGoogle(syncToken: string | null = null, interactive = true) {
+function refreshVisibleWeek() {
+  if (!document.hidden) void syncNow(true);
+}
+
+async function refreshAssistantCalendar(now: Date, trace: number) {
+  const adapter = store.adapter;
+  if (!(adapter instanceof GoogleAdapter)) return;
+  if (lastAssistantSync?.adapter === adapter && Date.now() - lastAssistantSync.at < WEEK_POLL_MS) return;
+  const start = new Date(now.getTime() - 30 * 86400000).toISOString();
+  const end = new Date(now.getTime() + 90 * 86400000).toISOString();
+  await refreshRange(adapter, start, end, trace);
+  if (store.adapter === adapter) lastAssistantSync = { adapter, at: Date.now() };
+}
+
+export async function connectGoogle(interactive = true) {
   const { googleClientId: override, googleClientSecret, timezone } = store.state.prefs;
   const googleClientId = googleClientIdFor(override);
   const hosted = isHostedServerAuth();
@@ -175,17 +225,16 @@ export async function connectGoogle(syncToken: string | null = null, interactive
   stopPush?.();
   setPushStatus({ webhookUrl: null, message: 'Checking push support' });
   const ad = new GoogleAdapter(getToken, timezone);
-  ad.syncToken = syncToken;
   store.adapter = ad;
   store.set({ prefs: { ...store.state.prefs, mode: 'live' }, syncStatus: interactive ? 'Connecting to Google…' : 'Live — reconnecting…' });
   const first = store.state.events.length === 0 || store.state.events.some((e) => e.source === 'sample');
-  if (first) { ad.syncToken = null; store.set({ events: [], changes: [], proposals: {} }); }
+  if (first) store.set({ events: [], changes: [], proposals: {} });
   const synced = await syncNow();
   if (store.adapter !== ad) return;
   if (first && synced) store.markSeen();
   clearInterval(pollTimer);
-  pollTimer = setInterval(syncNow, 90_000);
-  window.addEventListener('focus', syncNow);
+  pollTimer = setInterval(refreshVisibleWeek, WEEK_POLL_MS);
+  window.addEventListener('focus', refreshVisibleWeek);
   if (getPushToken) stopPush = startGooglePush(getPushToken, syncNow, setPushStatus);
   else setPushStatus({ webhookUrl: null, message: 'Desktop app uses regular sync' });
 }
@@ -195,7 +244,7 @@ export function useSampleMode() {
   stopPush?.();
   stopPush = undefined;
   setPushStatus({ webhookUrl: null, message: 'Connect Google Calendar to check for push support' });
-  window.removeEventListener('focus', syncNow);
+  window.removeEventListener('focus', refreshVisibleWeek);
   store.set({ prefs: { ...store.state.prefs, mode: 'sample' } });
   reseedSample();
 }

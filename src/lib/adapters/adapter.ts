@@ -8,6 +8,4 @@ import type { CalEvent } from '../types';
 export interface CalendarAdapter {
   readonly name: 'sample' | 'google';
   write(before: CalEvent | null, after: CalEvent | null, options?: { notifyGuests?: boolean }): Promise<CalEvent | null>;
-  /** Pull changes since the last sync. Returns the full event list, or null if nothing changed. */
-  sync?(current: CalEvent[]): Promise<CalEvent[] | null>;
 }

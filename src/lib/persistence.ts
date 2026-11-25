@@ -19,7 +19,7 @@ function getDb() {
   return db;
 }
 
-export type Persisted = Pick<StoreState, 'events' | 'snapshot' | 'changes' | 'prefs'> & { seededFor?: string; syncToken?: string | null; googleSyncVersion?: number };
+export type Persisted = Pick<StoreState, 'events' | 'snapshot' | 'changes' | 'prefs'> & { seededFor?: string };
 
 export async function loadState(): Promise<Persisted | null> {
   try {

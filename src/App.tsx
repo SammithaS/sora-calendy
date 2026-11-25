@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { connectGoogle, store, useStore } from './state';
+import { connectGoogle, store, syncCalendarWeek, useStore } from './state';
 import { googleClientIdFor } from './lib/adapters/google';
 import { WeekGrid } from './components/WeekGrid';
 import { HealthStrip } from './components/HealthStrip';
@@ -21,7 +21,11 @@ export default function App() {
   const state = useStore();
   const tz = state.prefs.timezone;
   const today = dateKey(new Date(), tz);
-  const [week, setWeek] = useState(weekStart(today));
+  const currentWeek = weekStart(today);
+  const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
+  const week = selectedWeek && selectedWeek > currentWeek ? selectedWeek : currentWeek;
+  const [weekRequest, setWeekRequest] = useState<{ week: string; error?: string } | null>(null);
+  const weekRequestId = useRef(0);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [modal, setModal] = useState<'settings' | 'activity' | null>(null);
   const [selected, setSelected] = useState<CalEvent | null>(null);
@@ -50,8 +54,26 @@ export default function App() {
     chatRef.current?.scrollIntoView({ block: 'start' });
   };
 
-  const isThisWeek = week === weekStart(today);
-  const healthFrom = isThisWeek ? today : week;
+  const isThisWeek = week === currentWeek;
+  const navigateWeek = (monday: string) => {
+    if (monday < currentWeek) return;
+    setSelectedWeek(monday === currentWeek ? null : monday);
+    setSelected(null);
+    const requestId = ++weekRequestId.current;
+    if (state.prefs.mode !== 'live') {
+      setWeekRequest(null);
+      return;
+    }
+    setWeekRequest({ week: monday });
+    void syncCalendarWeek(monday).then(
+      () => { if (weekRequestId.current === requestId) setWeekRequest(null); },
+      () => {
+        if (weekRequestId.current === requestId) {
+          setWeekRequest({ week: monday, error: 'Couldn’t refresh this week from Google Calendar.' });
+        }
+      },
+    );
+  };
   const activeChanges = state.changes.filter((c) => !c.undone).length;
   const focusAssistant = () => {
     const input = document.getElementById('assistant-input');
@@ -127,12 +149,18 @@ export default function App() {
                     <p className="text-[12px] muted mt-0.5">{weekLabel(week)}</p>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button className="btn icon-btn !w-7 !h-7" aria-label="Previous week" onClick={() => setWeek(addDaysKey(week, -7))}><IconChevron dir="left" className="!w-3.5 !h-3.5" /></button>
-                    <button className="btn icon-btn !w-7 !h-7" aria-label="Next week" onClick={() => setWeek(addDaysKey(week, 7))}><IconChevron className="!w-3.5 !h-3.5" /></button>
-                    {!isThisWeek && <button className="btn !py-1 !px-2 text-xs" onClick={() => setWeek(weekStart(today))}>Today</button>}
+                    <button className="btn icon-btn !w-7 !h-7" aria-label="Previous week" disabled={isThisWeek} onClick={() => navigateWeek(addDaysKey(week, -7))}><IconChevron dir="left" className="!w-3.5 !h-3.5" /></button>
+                    <button className="btn icon-btn !w-7 !h-7" aria-label="Next week" onClick={() => navigateWeek(addDaysKey(week, 7))}><IconChevron className="!w-3.5 !h-3.5" /></button>
+                    {!isThisWeek && <button className="btn !py-1 !px-2 text-xs" onClick={() => navigateWeek(currentWeek)}>Today</button>}
                     <button className="btn icon-btn !w-7 !h-7" aria-label="Hide calendar" title="Hide calendar" onClick={() => { setCalendarVisible(false); focusAssistant(); }}>×</button>
                   </div>
                 </div>
+                {state.prefs.mode === 'live' && weekRequest?.week === week && (
+                  <div className="flex flex-wrap items-center gap-2 px-4 pb-2 text-xs muted" role="status">
+                    {weekRequest.error ?? 'Loading events from Google Calendar…'}
+                    {weekRequest.error && <button className="btn !py-0.5" onClick={() => navigateWeek(week)}>Retry</button>}
+                  </div>
+                )}
                 <div className="flex-1 min-h-0">
                   <WeekGrid weekStart={week} events={state.events} tz={tz} highlight={state.highlight} preview={preview} onSelect={setSelected} />
                 </div>
@@ -150,7 +178,7 @@ export default function App() {
                   </div>
                 )}
               </section>
-              <HealthStrip from={healthFrom} onFix={fix} />
+              <HealthStrip from={week} onFix={fix} />
             </aside>}
           </main>
         </div>

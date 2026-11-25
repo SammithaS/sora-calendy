@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CALENDAR_SCOPE, GoogleAdapter, fromGoogle, gisTokenProvider, googleClientIdFor, loadSharedGoogleClientId, signOutGoogle, toGoogle } from '../src/lib/adapters/google';
 import { DEFAULT_PREFS, Store } from '../src/lib/store';
 import { dayHealth, proposeCreate } from '../src/lib/calendar/tools';
+import { weekBounds } from '../src/lib/time';
 
 type Call = { url: string; init?: RequestInit };
 
@@ -51,32 +52,31 @@ it('uses the client ID the admin added in the app and starts Google consent only
 });
 
 describe('GoogleAdapter', () => {
-  it('full sync, then incremental sync with the token', async () => {
+  it('fetches and paginates only the requested local week', async () => {
     const { fn, calls } = mockFetch([
-      () => ({ status: 200, body: { items: [gEvent('a', '2026-11-26T08:30:00Z', '2026-11-26T09:00:00Z')], nextSyncToken: 'tok1' } }),
-      () => ({ status: 200, body: { items: [{ id: 'a', status: 'cancelled' }, gEvent('b', '2026-11-27T05:00:00Z', '2026-11-27T05:30:00Z')], nextSyncToken: 'tok2' } }),
+      () => ({ status: 200, body: { items: [gEvent('a', '2026-11-30T08:30:00Z', '2026-11-30T09:00:00Z')], nextPageToken: 'page2' } }),
+      () => ({ status: 200, body: { items: [{ id: 'removed', status: 'cancelled' }, gEvent('b', '2026-12-03T05:00:00Z', '2026-12-03T05:30:00Z')] } }),
     ]);
     const ad = new GoogleAdapter(async () => 'T', 'Asia/Kolkata', fn);
-    const first = await ad.sync([]);
-    expect(first!.map((e) => e.id)).toEqual(['g-a']);
-    expect(ad.syncToken).toBe('tok1');
-    const second = await ad.sync(first!);
-    expect(calls[1].url).toContain('syncToken=tok1');
-    expect(second!.find((e) => e.id === 'g-a')!.status).toBe('cancelled');
-    expect(second!.some((e) => e.id === 'g-b')).toBe(true);
-    expect(ad.syncToken).toBe('tok2');
+    const bounds = weekBounds('2026-11-30', 'Asia/Kolkata');
+    const { events, cancelled } = await ad.listRange(bounds.start, bounds.end);
+    expect(events.map((e) => e.id)).toEqual(['g-a', 'g-b']);
+    expect([...cancelled]).toEqual(['g-removed']);
+    expect(calls).toHaveLength(2);
+    const queries = calls.map((call) => new URL(call.url).searchParams);
+    for (const query of queries) {
+      expect(query.get('timeMin')).toBe('2026-11-29T18:30:00.000Z');
+      expect(query.get('timeMax')).toBe('2026-12-06T18:30:00.000Z');
+      expect(query.has('syncToken')).toBe(false);
+    }
+    expect(queries[1].get('pageToken')).toBe('page2');
   });
 
-  it('falls back to a full sync on 410 Gone', async () => {
-    const { fn, calls } = mockFetch([
-      () => ({ status: 410, body: { error: { message: 'Sync token is no longer valid' } } }),
-      () => ({ status: 200, body: { items: [], nextSyncToken: 'fresh' } }),
-    ]);
-    const ad = new GoogleAdapter(async () => 'T', 'Asia/Kolkata', fn);
-    ad.syncToken = 'old';
-    await ad.sync([]);
-    expect(calls[1].url).toContain('timeMin=');
-    expect(ad.syncToken).toBe('fresh');
+  it('uses local midnights even when clocks change during the week', () => {
+    expect(weekBounds('2026-10-26', 'America/New_York')).toEqual({
+      start: '2026-10-26T04:00:00.000Z',
+      end: '2026-11-02T05:00:00.000Z',
+    });
   });
 
   it('writes to Google first and stores Google’s version', async () => {

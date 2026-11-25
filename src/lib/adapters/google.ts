@@ -1,10 +1,11 @@
 // Live mode: Google Calendar API v3, called directly from the device.
 // Writes go to Google first; the local copy is replaced with Google's
-// version. Reads use incremental sync tokens with a full sync on 410 Gone.
+// version. Reads request a bounded date range and follow Google’s page tokens.
 import type { CalEvent } from '../types';
 import { at, DEFAULT_TZ } from '../time';
 import { MEET_SCOPE, MeetConsentRequired, meetCode } from './meet';
 import type { CalendarAdapter } from './adapter';
+import { logCall } from '../agent-log';
 
 const API = 'https://www.googleapis.com/calendar/v3';
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
@@ -66,7 +67,6 @@ export class GoogleError extends Error {
 
 export class GoogleAdapter implements CalendarAdapter {
   readonly name = 'google' as const;
-  syncToken: string | null = null;
 
   constructor(
     private getToken: () => Promise<string>,
@@ -124,46 +124,25 @@ export class GoogleAdapter implements CalendarAdapter {
     return null;
   }
 
-  /** Incremental sync; falls back to a full sync when the token is missing or 410 Gone. */
-  async sync(current: CalEvent[]): Promise<CalEvent[] | null> {
-    if (!this.syncToken) return this.fullSync();
-    let changed: GEvent[] = [];
-    try {
-      changed = await this.pages({ syncToken: this.syncToken, singleEvents: 'true' });
-    } catch (err) {
-      if (err instanceof GoogleError && err.status === 410) { this.syncToken = null; return this.fullSync(); }
-      throw err;
-    }
-    if (!changed.length) return null;
-    const byId = new Map(current.map((e) => [e.id, e]));
-    for (const g of changed) {
-      const mapped = fromGoogle(g, this.tz);
-      if (g.status === 'cancelled') {
-        const prev = byId.get(`g-${g.id}`);
-        if (prev) byId.set(prev.id, { ...prev, status: 'cancelled' });
-      } else if (mapped) byId.set(mapped.id, mapped);
-    }
-    return [...byId.values()];
-  }
-
-  private async fullSync(): Promise<CalEvent[]> {
-    const min = new Date(Date.now() - 30 * 86400000).toISOString();
-    const max = new Date(Date.now() + 90 * 86400000).toISOString();
-    const items = await this.pages({ timeMin: min, timeMax: max, singleEvents: 'true' });
-    return items.filter((g) => g.status !== 'cancelled').map((g) => fromGoogle(g, this.tz)).filter(Boolean) as CalEvent[];
-  }
-
-  private async pages(params: Record<string, string>): Promise<GEvent[]> {
-    const out: GEvent[] = [];
+  async listRange(timeMin: string, timeMax: string, trace?: number) {
+    const events: CalEvent[] = [];
+    const cancelled = new Set<string>();
     let pageToken: string | undefined;
     do {
-      const q = new URLSearchParams({ ...params, maxResults: '250', ...(pageToken ? { pageToken } : {}) });
-      const body = await this.call(`/events?${q}`);
-      out.push(...(body.items ?? []));
+      const q = new URLSearchParams({ timeMin, timeMax, singleEvents: 'true', showDeleted: 'true', maxResults: '250' });
+      if (pageToken) q.set('pageToken', pageToken);
+      const body = await logCall('Google Calendar', 'events.list', () => this.call(`/events?${q}`), trace);
+      for (const item of (body.items ?? []) as GEvent[]) {
+        if (item.status === 'cancelled') {
+          cancelled.add(`g-${item.id}`);
+          continue;
+        }
+        const event = fromGoogle(item, this.tz);
+        if (event) events.push(event);
+      }
       pageToken = body.nextPageToken;
-      if (body.nextSyncToken) this.syncToken = body.nextSyncToken;
     } while (pageToken);
-    return out;
+    return { events, cancelled };
   }
 }
 

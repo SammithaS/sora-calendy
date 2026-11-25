@@ -74,7 +74,7 @@ it('disambiguates by title, summarizes a chosen occurrence, and leaves chat hist
     text: '- Asha will send the draft.', transcript: true,
     cards: [{ type: 'transcript-summary', title: 'Design Sync', sourceLinks: [source] }],
   });
-  expect(gemini).toHaveBeenCalledWith('Speaker 1: We approved the draft.\nSpeaker 1: Asha will send the draft.');
+  expect(gemini).toHaveBeenCalledWith('Speaker 1: We approved the draft.\nSpeaker 1: Asha will send the draft.', expect.any(Number));
   expect(getMeetToken).toHaveBeenCalledWith(expect.objectContaining({ interactive: false, meet: true }));
   expect(internals.history).toEqual([]);
   expect(store.state.changes).toEqual([]);
