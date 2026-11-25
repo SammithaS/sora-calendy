@@ -111,23 +111,27 @@ export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; set
   };
 
   return (
-    <section className="panel flex flex-col min-h-0 h-full overflow-hidden" aria-label="Assistant">
-      <div className="px-5 pt-4 pb-2 flex items-center justify-between">
-        <h2 className="text-[19px] font-medium">Assistant</h2>
-        <span className="chip text-[11px]" title="Which engine answers your requests">
+    <section className="panel flex flex-col min-h-0 h-full overflow-hidden" aria-labelledby="sora-chat-title">
+      <div className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 border-b hairline">
+        <h1 id="sora-chat-title" className="text-xl sm:text-2xl font-semibold tracking-tight">Sora Calendly AI</h1>
+        <span className="chip text-[11px] max-w-full" title="Which engine answers your requests">
           <IconSparkle className="w-3.5 h-3.5" />{(prefs.geminiApiKey || localGeminiModel) ? `Gemini · ${prefs.geminiApiKey ? prefs.geminiModel : localGeminiModel}` : 'Offline engine'}
         </span>
       </div>
-      <div className="flex-1 overflow-y-auto scroll-thin px-4 py-3 flex flex-col gap-3">
+      <div className="flex-1 w-full max-w-3xl self-center overflow-y-auto scroll-thin px-4 sm:px-6 py-4 flex flex-col gap-4">
         {messages.length === 0 && (
-          <div className="flex flex-col items-center text-center pt-4 pb-2">
+          <div className="flex flex-col items-center text-center my-auto py-5">
             <div className="orb" aria-hidden="true" />
-            <h3 className="mt-7 text-[22px] leading-snug font-normal">What can I help with today?</h3>
-            <p className="mt-2 text-[13px] muted max-w-[300px]">I read your calendar, find time and prepare changes. Nothing changes until you confirm.</p>
+            <h2 className="mt-7 text-2xl sm:text-3xl lg:text-4xl leading-tight font-medium tracking-tight">What can I help with today?</h2>
+            <div className="flex flex-wrap justify-center gap-2 mt-5 max-w-[34rem]">
+              {SUGGESTIONS.map((s) => (
+                <button key={s.label} className="btn !py-1.5 !px-3 text-[12.5px]" title={s.prompt} onClick={() => send(s.prompt)}>{s.label}</button>
+              ))}
+            </div>
           </div>
         )}
         {messages.map((m, idx) => (
-          <div key={m.id} className={m.role === 'user' ? 'self-end max-w-[85%]' : 'self-stretch'}>
+          <div key={m.id} className={m.role === 'user' ? 'self-end max-w-[85%] break-words' : 'self-stretch min-w-0 break-words'}>
             {m.role === 'user' ? (
               <div className="rounded-[20px] rounded-br-md bg-[var(--accent)] text-[var(--accent-ink)] px-3.5 py-2">{m.text}</div>
             ) : m.pending ? (
@@ -185,32 +189,27 @@ export function AssistantPanel({ messages, setMessages }: { messages: Msg[]; set
             )}
           </div>
         ))}
-        {messages.length === 0 && (
-          <div className="flex flex-wrap justify-center gap-2">
-            {SUGGESTIONS.map((s) => (
-              <button key={s.label} className="btn !py-1.5 !px-3 text-[12.5px]" title={s.prompt} onClick={() => send(s.prompt)}>{s.label}</button>
-            ))}
-          </div>
-        )}
         <div ref={end} />
       </div>
-      <form className="m-3 mt-1 card p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-        <input
-          id="assistant-input"
-          className="w-full !border-0 !bg-transparent !p-1 !shadow-none !outline-none text-[14px]"
-          placeholder="Ask about or change your calendar"
-          value={input}
-          maxLength={MAX_INPUT}
-          onChange={(e) => setInput(e.target.value)}
-          disabled={busy}
-          aria-label="Message the assistant"
-        />
-        <div className="flex items-center gap-2 mt-2">
-          <span className="chip text-[11.5px] muted">{busy ? 'Checking your calendar…' : 'Preview before any change'}</span>
-          <span className="ml-auto text-[11.5px] muted tabular-nums" aria-live="polite">{input.length}/{MAX_INPUT}</span>
-          <button className="btn btn-primary icon-btn !w-9 !h-9" disabled={busy || !input.trim()} aria-label="Send"><IconSend className="!w-4 !h-4" /></button>
-        </div>
-      </form>
+      <div className="w-full max-w-3xl self-center px-3 sm:px-6 pb-4">
+        <form className="card p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+          <input
+            id="assistant-input"
+            className="w-full !border-0 !bg-transparent !p-1 !shadow-none !outline-none text-[14px]"
+            placeholder="Ask Sora about your calendar"
+            value={input}
+            maxLength={MAX_INPUT}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={busy}
+            aria-label="Message the assistant"
+          />
+          <div className="flex items-center gap-2 mt-2">
+            <span className="chip text-[11.5px] muted">{busy ? 'Checking your calendar…' : 'Preview before any change'}</span>
+            <span className="ml-auto text-[11.5px] muted tabular-nums" aria-live="polite">{input.length}/{MAX_INPUT}</span>
+            <button className="btn btn-primary icon-btn !w-9 !h-9" disabled={busy || !input.trim()} aria-label="Send"><IconSend className="!w-4 !h-4" /></button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

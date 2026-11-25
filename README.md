@@ -1,4 +1,4 @@
-# Sora Calendy: an AI-native Google Calendar prototype
+# Sora Calendly AI
 
 A calendar for people who spend their week in meetings. You type what you want: "Schedule a 30-minute launch review tomorrow at 2", "Clear my Friday afternoon", "What's on today?". The assistant checks your calendar and shows a preview of the change, including its knock-on effects. **Nothing changes until you click Confirm**, and every change can be undone.
 

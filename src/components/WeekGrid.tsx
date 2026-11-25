@@ -89,7 +89,7 @@ export function WeekGrid({ weekStart, events, tz, highlight, preview, onSelect }
 
   return (
     <div className="h-full overflow-x-auto scroll-thin">
-    <div className="flex flex-col min-h-0 h-full min-w-[620px] px-2 sm:px-3 pb-3">
+    <div className="flex flex-col min-h-0 h-full min-w-[390px] px-2 sm:px-3 pb-3">
       {/* Day chips */}
       <div className="grid gap-1 pb-2" style={{ gridTemplateColumns: COLS }}>
         <div className="text-[11px] muted self-end pb-1 pl-1">{tzAbbrev(tz)}</div>

@@ -38,7 +38,7 @@ async function createWindow() {
   }
   const win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 900, minHeight: 600,
-    title: 'Sora Calendy',
+    title: 'Sora Calendly AI',
     icon: path.join(__dirname, 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },

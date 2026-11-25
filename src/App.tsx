@@ -5,7 +5,7 @@ import { WeekGrid } from './components/WeekGrid';
 import { HealthStrip } from './components/HealthStrip';
 import { AssistantPanel, msgId, type Msg } from './components/AssistantPanel';
 import { ActivityModal, SettingsModal } from './components/Settings';
-import { IconCalendar, IconChevron, IconHistory, IconPulse, IconSettings, IconSparkle } from './components/Icons';
+import { IconCalendar, IconChevron, IconHistory, IconSettings, IconSparkle } from './components/Icons';
 import { addDaysKey, dateKey, fmtClock, fmtDay, fmtTime, weekStart } from './lib/time';
 import { proposeFix } from './lib/calendar/tools';
 import type { CalEvent, HealthFlag } from './lib/types';
@@ -27,7 +27,8 @@ export default function App() {
   const [selected, setSelected] = useState<CalEvent | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
-  const healthRef = useRef<HTMLDivElement>(null);
+  const [calendarVisible, setCalendarVisible] = useState(true);
+  const chatRef = useRef<HTMLDivElement>(null);
   const weekRef = useRef<HTMLElement>(null);
 
   // Ghost-preview the most recent pending proposal on the grid.
@@ -46,12 +47,24 @@ export default function App() {
     const p = proposeFix(store, f);
     if (!p) post(`I couldn't find a good fix for “${f.text}” — there's no free slot that works.`);
     else post(`Suggested fix for **${f.text}**. Review it and confirm:`, p.id);
+    chatRef.current?.scrollIntoView({ block: 'nearest' });
   };
 
   const isThisWeek = week === weekStart(today);
   const healthFrom = isThisWeek ? today : week;
   const activeChanges = state.changes.filter((c) => !c.undone).length;
-  const focusAssistant = () => document.getElementById('assistant-input')?.focus();
+  const focusAssistant = () => {
+    const input = document.getElementById('assistant-input');
+    input?.scrollIntoView({ block: 'nearest' });
+    input?.focus({ preventScroll: true });
+  };
+  const openCalendar = () => {
+    setCalendarVisible(true);
+    requestAnimationFrame(() => {
+      weekRef.current?.scrollIntoView({ block: 'nearest' });
+      weekRef.current?.focus({ preventScroll: true });
+    });
+  };
   const needsReconnect = state.prefs.mode === 'live' && state.syncStatus.startsWith('Live — sync failed');
   const connectCalendar = async () => {
     setConnectError('');
@@ -68,34 +81,26 @@ export default function App() {
   return (
     <div className="h-full lg:p-5">
       <div className="shell h-full flex gap-3 p-2 sm:p-3 lg:p-4">
-        {/* Left rail */}
-        <nav className="hidden lg:flex flex-col items-center gap-3 py-3 px-2 rounded-[28px] bg-[var(--tile-raised)] border hairline" style={{ boxShadow: 'var(--sh-raised)' }} aria-label="Main">
-          <img src="./icon.svg" alt="Sora Calendy" className="w-9 h-9 mb-4" />
-          <button className="btn icon-btn" aria-current="page" title="Week" onClick={() => weekRef.current?.scrollIntoView({ behavior: 'smooth' })}><IconCalendar /></button>
-          <button className="btn icon-btn" title="Assistant" onClick={focusAssistant}><IconSparkle /></button>
-          <button className="btn icon-btn" title="Week health" onClick={() => healthRef.current?.scrollIntoView({ behavior: 'smooth' })}><IconPulse /></button>
-          <button className="btn icon-btn relative" title="Activity log" onClick={() => setModal('activity')}>
-            <IconHistory />
-            {activeChanges > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] grid place-items-center">{activeChanges}</span>}
-          </button>
-          <div className="flex-1" />
-          <button className="btn icon-btn" title="Settings" onClick={() => setModal('settings')}><IconSettings /></button>
-        </nav>
-
         <div className="flex-1 min-w-0 flex flex-col gap-3 min-h-0">
           {/* Top bar */}
           <header className="flex items-center gap-2 flex-wrap rounded-[28px] bg-[var(--tile)] px-2 py-2 sm:px-3">
-            <img src="./icon.svg" alt="" className="w-8 h-8 lg:hidden" />
-            <div className="flex items-center gap-1.5" role="tablist" aria-label="Views">
-              <button className="btn !py-2 !px-4" role="tab" aria-selected="true" aria-current="page"><span className="inline-flex items-center gap-2"><IconCalendar className="w-4 h-4" />Week</span></button>
-              <button className="btn !py-2 !px-4" role="tab" aria-selected="false" onClick={() => setModal('activity')}>
-                <span className="inline-flex items-center gap-2"><IconHistory className="w-4 h-4" />Activity{activeChanges ? ` · ${activeChanges}` : ''}</span>
+            <img src="./icon.svg" alt="" className="w-8 h-8 shrink-0" />
+            <nav className="flex items-center gap-1 sm:gap-1.5" aria-label="Workspace">
+              <button className="btn inline-flex items-center gap-1.5 !px-2.5 sm:!px-4" aria-current="page" onClick={focusAssistant}>
+                <IconSparkle className="w-4 h-4" />Chat
               </button>
-              <button className="btn !py-2 !px-4 hidden sm:inline-flex lg:hidden" role="tab" aria-selected="false" onClick={() => setModal('settings')}>
-                <span className="inline-flex items-center gap-2"><IconSettings className="w-4 h-4" />Settings</span>
+              <button className="btn inline-flex items-center gap-1.5 !px-2.5 sm:!px-4" aria-expanded={calendarVisible} aria-controls={calendarVisible ? 'calendar-pane' : undefined} onClick={openCalendar}>
+                <IconCalendar className="w-4 h-4" />Calendar
               </button>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
+              <button className="btn icon-btn !w-9 !h-9 relative" aria-label={activeChanges ? `Activity log, ${activeChanges} changes` : 'Activity log'} title="Activity log" onClick={() => setModal('activity')}>
+                <IconHistory className="!w-4 !h-4" />
+                {activeChanges > 0 && <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[10px] grid place-items-center">{activeChanges}</span>}
+              </button>
+              <button className="btn icon-btn !w-9 !h-9" aria-label="Settings" title="Settings" onClick={() => setModal('settings')}>
+                <IconSettings className="!w-4 !h-4" />
+              </button>
+            </nav>
+            <div className="sm:ml-auto flex items-center flex-wrap gap-2">
               <span className="chip !py-1.5 !px-3 text-[12.5px]" title={state.syncStatus}>
                 <span className={`w-2 h-2 rounded-full ${state.prefs.mode === 'live' ? 'bg-[var(--ok)]' : 'bg-[var(--accent)]'}`} />
                 {state.prefs.mode === 'live' ? 'Live: Google Calendar' : 'Sample week'}
@@ -105,21 +110,28 @@ export default function App() {
                   {connecting ? 'Connecting…' : needsReconnect ? 'Reconnect Google Calendar' : 'Connect Google Calendar'}
                 </button>
               )}
-              <button className="btn icon-btn sm:hidden" title="Settings" aria-label="Settings" onClick={() => setModal('settings')}><IconSettings /></button>
             </div>
             {connectError && <p className="basis-full text-[13px] text-[var(--bad)]" role="alert">{connectError}</p>}
           </header>
 
-          <main className="flex-1 min-h-0 grid gap-3 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_400px] overflow-y-auto lg:overflow-visible">
-            <div className="lg:min-h-0 flex flex-col gap-3">
+          <main className={`flex-1 min-h-0 grid gap-3 grid-cols-1 overflow-y-auto lg:overflow-hidden ${calendarVisible ? 'lg:grid-cols-[minmax(0,1.35fr)_minmax(380px,1fr)] xl:grid-cols-[minmax(0,1.5fr)_minmax(420px,1fr)]' : ''}`}>
+            <div ref={chatRef} className="min-w-0 min-h-[max(470px,74dvh)] lg:min-h-0">
+              <AssistantPanel messages={messages} setMessages={setMessages} />
+            </div>
+            {calendarVisible && <aside id="calendar-pane" className="min-w-0 lg:min-h-0 flex flex-col gap-3 lg:overflow-y-auto scroll-thin" aria-label="Calendar workspace">
               {/* Week panel */}
-              <section ref={weekRef} className="panel flex flex-col min-h-[520px] lg:min-h-0 lg:flex-1 overflow-hidden relative" aria-label="Week">
-                <div className="flex items-center gap-2 flex-wrap px-4 sm:px-5 pt-4 pb-3">
-                  <h1 className="text-[26px] sm:text-[32px] font-normal tracking-[-0.01em] leading-tight mr-auto">{isThisWeek ? 'This week' : 'Week of ' + fmtDay(week)}</h1>
-                  <span className="chip !py-2 !px-3.5 text-[13px]"><IconCalendar className="w-4 h-4" />{weekLabel(week)}</span>
-                  <button className="btn icon-btn !w-9 !h-9" aria-label="Previous week" onClick={() => setWeek(addDaysKey(week, -7))}><IconChevron dir="left" className="!w-4 !h-4" /></button>
-                  <button className="btn icon-btn !w-9 !h-9" aria-label="Next week" onClick={() => setWeek(addDaysKey(week, 7))}><IconChevron className="!w-4 !h-4" /></button>
-                  <button className="btn !py-2" disabled={isThisWeek} onClick={() => setWeek(weekStart(today))}>Today</button>
+              <section ref={weekRef} tabIndex={-1} className="panel flex flex-col min-h-[450px] lg:min-h-[340px] lg:flex-1 overflow-hidden relative" aria-label="Calendar">
+                <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-3">
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-medium leading-tight">{isThisWeek ? 'This week' : 'Week of ' + fmtDay(week)}</h2>
+                    <p className="text-[12px] muted mt-0.5">{weekLabel(week)}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button className="btn icon-btn !w-7 !h-7" aria-label="Previous week" onClick={() => setWeek(addDaysKey(week, -7))}><IconChevron dir="left" className="!w-3.5 !h-3.5" /></button>
+                    <button className="btn icon-btn !w-7 !h-7" aria-label="Next week" onClick={() => setWeek(addDaysKey(week, 7))}><IconChevron className="!w-3.5 !h-3.5" /></button>
+                    {!isThisWeek && <button className="btn !py-1 !px-2 text-xs" onClick={() => setWeek(weekStart(today))}>Today</button>}
+                    <button className="btn icon-btn !w-7 !h-7" aria-label="Hide calendar" title="Hide calendar" onClick={() => { setCalendarVisible(false); focusAssistant(); }}>×</button>
+                  </div>
                 </div>
                 <div className="flex-1 min-h-0">
                   <WeekGrid weekStart={week} events={state.events} tz={tz} highlight={state.highlight} preview={preview} onSelect={setSelected} />
@@ -138,11 +150,8 @@ export default function App() {
                   </div>
                 )}
               </section>
-              <div ref={healthRef}><HealthStrip from={healthFrom} onFix={fix} /></div>
-            </div>
-            <div className="min-h-[560px] lg:min-h-0">
-              <AssistantPanel messages={messages} setMessages={setMessages} />
-            </div>
+              <HealthStrip from={healthFrom} onFix={fix} />
+            </aside>}
           </main>
         </div>
       </div>

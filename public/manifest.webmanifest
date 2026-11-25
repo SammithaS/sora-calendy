@@ -1,6 +1,6 @@
 {
-  "name": "Sora Calendy — AI calendar",
-  "short_name": "Sora Calendy",
+  "name": "Sora Calendly AI",
+  "short_name": "Sora AI",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
