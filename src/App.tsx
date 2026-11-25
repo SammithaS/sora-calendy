@@ -80,7 +80,7 @@ export default function App() {
 
   return (
     <div className="h-dvh">
-      <div className="shell h-full flex gap-3 rounded-none !shadow-none p-2 sm:p-3 lg:p-4">
+      <div className="h-full flex gap-3 bg-[var(--shell)] p-2 sm:p-3 lg:p-4">
         <div className="flex-1 min-w-0 flex flex-col gap-3 min-h-0">
           {/* Top bar */}
           <header className="flex items-center gap-2 flex-wrap rounded-[28px] bg-[var(--tile)] px-2 py-2 sm:px-3">
