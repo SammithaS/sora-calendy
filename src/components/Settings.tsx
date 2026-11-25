@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import { store, useStore, reseedSample, connectGoogle, localGeminiModel, useSampleMode, useGooglePushStatus } from '../state';
-import { loadFeedback, wipeAll } from '../lib/persistence';
-import { DEFAULT_PREFS } from '../lib/store';
+import { store, useStore, reseedSample, connectGoogle, useSampleMode, useGooglePushStatus } from '../state';
 import { allowsLocalGoogleClientOverride, configuredWebGoogleClientId, signOutGoogle, isDesktopApp } from '../lib/adapters/google';
 import { fmtDay, dateKey, fmtClock } from '../lib/time';
 import { AdminSetupModal } from './AdminSetup';
@@ -55,19 +53,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     <Modal title="Settings" onClose={onClose}>
       <section className="mb-4">
         <h3 className="text-[12px] uppercase tracking-wide muted mb-2">AI engine</h3>
-        <div className="tile px-3 py-2.5 mb-3 flex items-center gap-2 text-[13px]" role="status">
+        <div className="tile px-3 py-2.5 flex items-center gap-2 text-[13px]" role="status">
           <span className={`w-2 h-2 rounded-full ${aiModel ? 'bg-[var(--ok)]' : 'bg-[var(--muted)]'}`} />
           {aiModel
             ? <span><span className="font-medium">Gemini · {aiModel}</span> <span className="muted">(key kept on the server)</span></span>
             : <span><span className="font-medium">Offline engine</span> <span className="muted">— Gemini isn’t set up on the server</span></span>}
-        </div>
-        <p className="text-[12px] muted mb-3">
-          {localGeminiModel
-            ? 'Local development: the key comes from GEMINI_API_KEY in .env.local (GEMINI_MODEL picks the model).'
-            : 'The admin sets GEMINI_API_KEY (and optionally GEMINI_MODEL) in Vercel’s environment variables. The key is never sent to browsers.'}
-        </p>
-        <div className="rounded-md bg-[var(--warn-soft)] text-[var(--warn)] px-2.5 py-2 text-[12.5px]">
-          Privacy: on the Gemini free tier, Google may use prompts to improve its products. Prompts include event titles, times and attendee first names (never emails or descriptions unless you ask about an invite's agenda). Sample mode avoids sending real data; for real calendars use a paid key.
         </div>
       </section>
 
@@ -85,7 +75,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         {localClientSetup ? <Row label={appClientId ? 'Google OAuth client override (optional)' : 'Google OAuth client ID'} hint={isDesktopApp()
           ? 'A "Desktop app" OAuth client from your Google Cloud project (Testing mode, with yourself as a test user). Sign-in opens in your browser.'
           : appClientId ? 'Leave blank to use the OAuth client configured for this app.'
-          : `A "Web application" OAuth client from your Google Cloud project (Testing mode, with yourself as a test user). Add ${location.origin} as an authorised JavaScript origin.`}>
+          : undefined}>
           <input value={prefs.googleClientId} onChange={(e) => set({ googleClientId: e.target.value.trim() })} placeholder={appClientId ? 'Use the app’s Google OAuth client' : 'xxxx.apps.googleusercontent.com'} />
         </Row> : (
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-[12.5px]">
@@ -95,9 +85,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <button type="button" className="underline" onClick={() => setAdminOpen(true)}>Admin setup</button>
           </div>
         )}
-        {localClientSetup && !isDesktopApp() && (
-          <div className="-mt-2 mb-3 text-[12px] muted">Hosted site admin? <button type="button" className="underline" onClick={() => setAdminOpen(true)}>Admin setup</button> (needs the deployed server or <code>vercel dev</code>)</div>
-        )}
         {adminOpen && <AdminSetupModal onClose={() => setAdminOpen(false)} onChanged={() => refresh((n) => n + 1)} />}
         {isDesktopApp() && (
           <Row label="Google OAuth client secret" hint="From the same Desktop app client. Google treats desktop secrets as non-confidential; it is stored only on this computer.">
@@ -105,7 +92,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           </Row>
         )}
         {err && <div className="text-[var(--bad)] text-[13px] mb-2">{err}</div>}
-        <div className="text-[12.5px] muted mb-2">{syncStatus}</div>
+        {prefs.mode === 'live' && syncStatus && <div className="text-[12.5px] muted mb-2">{syncStatus}</div>}
         <div className="tile rounded-md mb-2 px-2.5 py-2 text-[12.5px]">
           <div className="font-medium">Google Calendar webhook</div>
           <div className="muted" role="status">{prefs.mode === 'sample' && !webhookUrl && location.protocol !== 'https:' ? 'Requires a deployed HTTPS endpoint' : push.message}</div>
@@ -114,56 +101,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         </div>
         {prefs.mode === 'live' && <button className="btn" onClick={() => { signOutGoogle(); useSampleMode(); }}>Disconnect Google</button>}
         {prefs.mode === 'sample' && <button className="btn" onClick={() => reseedSample()}>Reset sample week</button>}
-      </section>
-
-      <section className="mb-4">
-        <h3 className="text-[12px] uppercase tracking-wide muted mb-2">Working time</h3>
-        <div className="grid grid-cols-3 gap-2">
-          <Row label="Time zone"><input value={prefs.timezone} onChange={(e) => set({ timezone: e.target.value })} onBlur={(e) => { try { Intl.DateTimeFormat('en', { timeZone: e.target.value }); } catch { set({ timezone: DEFAULT_PREFS.timezone }); } }} /></Row>
-          <Row label="Work starts"><input type="number" min={0} max={23} value={prefs.workStart} onChange={(e) => set({ workStart: Number(e.target.value) })} /></Row>
-          <Row label="Work ends"><input type="number" min={1} max={24} value={prefs.workEnd} onChange={(e) => set({ workEnd: Number(e.target.value) })} /></Row>
-        </div>
-        <Row label="Weekly meeting budget (hours)" hint="Bookings that push you over it come with trade-off suggestions.">
-          <input type="number" min={1} max={60} value={prefs.meetingBudgetHours} onChange={(e) => set({ meetingBudgetHours: Number(e.target.value) })} />
-        </Row>
-      </section>
-
-      <section className="mb-4">
-        <h3 className="text-[12px] uppercase tracking-wide muted mb-2">What I've learned about you</h3>
-        {prefs.learned.length === 0 && <div className="text-[13px] muted">Nothing yet — I learn from the slots you pick.</div>}
-        {prefs.learned.map((l) => (
-          <div key={l} className="flex items-center justify-between text-[13px] py-1">
-            <span>{l}</span>
-            <button className="btn !py-0.5 text-[12px]" onClick={() => {
-              const w = { ...store.state.prefs.weights };
-              if (/afternoon/i.test(l)) w.afternoon = 0;
-              if (/morning/i.test(l)) w.morning = 0;
-              if (/never before/i.test(l)) w.earliestHour = store.state.prefs.workStart;
-              set({ weights: w, learned: prefs.learned.filter((x) => x !== l) });
-            }}>Forget</button>
-          </div>
-        ))}
-        <div className="text-[11.5px] muted mt-1">Ranking weights: morning {prefs.weights.morning}, afternoon {prefs.weights.afternoon}, clustering {prefs.weights.cluster}, protect focus {prefs.weights.protectFocus}</div>
-      </section>
-
-      <section>
-        <h3 className="text-[12px] uppercase tracking-wide muted mb-2">Data on this device</h3>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn" onClick={async () => {
-            const cases = await loadFeedback();
-            const blob = new Blob([cases.map((c) => JSON.stringify(c)).join('\n')], { type: 'application/jsonl' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'feedback-cases.jsonl';
-            a.click();
-          }}>Export 👎 cases</button>
-          <button className="btn btn-danger" onClick={async () => {
-            if (!confirm('Wipe all local data (events, settings, feedback)? This cannot be undone.')) return;
-            signOutGoogle();
-            await wipeAll();
-            location.reload();
-          }}>Wipe all local data</button>
-        </div>
       </section>
     </Modal>
   );
