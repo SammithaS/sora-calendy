@@ -158,4 +158,3 @@ Enable the **Google Meet API** in the same Google Cloud project and add `https:/
 
 Sora fetches the available transcript entries from Google Meet, sends them to the configured Gemini model, and shows the summary with the original Google Docs link when Google provides it. Sora keeps the summary only in the current chat view and does not store the transcript or summary in a database or reuse them in later prompts. Google’s API offers transcript entries for 30 days after the conference.
 
-See [the evaluation report](evals/report.md) for the latest Gemini sample and its coverage.
